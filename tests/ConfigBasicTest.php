@@ -778,7 +778,7 @@ final class ConfigBasicTest extends TestCase {
 
         try {
             $this->runOTelConfig(
-                <<<YAML
+                <<<'YAML'
                 file_format: "1.2"
 
                 tracer_provider:
@@ -786,13 +786,15 @@ final class ConfigBasicTest extends TestCase {
                     - batch:
                         exporter:
                           otlp_file/development:
-                            output_stream: "file://{$file}"
+                            output_stream: "file://${env:OTEL_TEST_TRACE_FILE_OUTPUT_PATH}"
                 YAML, static function (): void {
                 Globals::tracerProvider()->getTracer('config-test')
                     ->spanBuilder('file-export')
                     ->startSpan()
                     ->end();
-            });
+            },
+                'OTEL_TEST_TRACE_FILE_OUTPUT_PATH=' . $file,
+            );
 
             $payloads = array_values(array_filter(
                 explode("\n", (string) file_get_contents($file)),
@@ -925,7 +927,7 @@ final class ConfigBasicTest extends TestCase {
      */
     public function testConfigFileModeIgnoresOtherEnvironmentVariables(): void {
         $this->runOTelConfig(
-            <<<YAML
+            <<<'YAML'
             file_format: "1.2"
 
             resource:
@@ -938,7 +940,7 @@ final class ConfigBasicTest extends TestCase {
                 - batch:
                     exporter:
                       otlp_http:
-                        endpoint: "{$this->baseUrl}/v1/traces"
+                        endpoint: ${env:OTEL_EXPORTER_OTLP_TRACES_ENDPOINT}
             YAML,
             static function (): void {
                 $span = Globals::tracerProvider()

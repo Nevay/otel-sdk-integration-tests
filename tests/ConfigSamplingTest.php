@@ -574,22 +574,27 @@ final class ConfigSamplingTest extends TestCase {
             }
         };
 
-        $ratioConfig = static fn (string $ratio): string => <<<YAML
+        /*
+         * The configuration is identical for every ratio; the ratio this test
+         * varies is carried by the environment, so the block below is a
+         * document that could be pasted into OTEL_CONFIG_FILE unchanged.
+         */
+        $ratioConfig = <<<'YAML'
             file_format: "1.2"
 
             tracer_provider:
               sampler:
                 trace_id_ratio_based:
-                  ratio: {$ratio}
+                  ratio: ${env:OTEL_TEST_TRACE_ID_RATIO}
               processors:
                 - batch:
                     exporter:
                       otlp_http:
-                        endpoint: \${env:OTEL_EXPORTER_OTLP_TRACES_ENDPOINT}
+                        endpoint: ${env:OTEL_EXPORTER_OTLP_TRACES_ENDPOINT}
             YAML;
 
         /* The lower sampling probability ... */
-        $this->runOTelConfig($ratioConfig('0.25'), $emitFixtureSpans);
+        $this->runOTelConfig($ratioConfig, $emitFixtureSpans, 'OTEL_TEST_TRACE_ID_RATIO=0.25');
         $lowerRatio = $this->spanNames($this->combinedTracePayload());
 
         self::assertSame(['ratio-high-1', 'ratio-high-2'], $lowerRatio);
@@ -597,7 +602,7 @@ final class ConfigSamplingTest extends TestCase {
         /* ...then the higher one. The capture accumulates, so the decisions of
          * this run are the names appended after the ones already captured.
          */
-        $this->runOTelConfig($ratioConfig('0.5'), $emitFixtureSpans);
+        $this->runOTelConfig($ratioConfig, $emitFixtureSpans, 'OTEL_TEST_TRACE_ID_RATIO=0.5');
         $all = $this->spanNames($this->combinedTracePayload());
         $higherRatio = array_slice($all, count($lowerRatio));
 
@@ -674,13 +679,13 @@ final class ConfigSamplingTest extends TestCase {
         $this->assertPlaintextGrpcDial(
             static function (int $port) use (&$configFile): array {
                 $configFile = sys_get_temp_dir() . '/otel-test-jaeger-' . uniqid() . '.yaml';
-                file_put_contents($configFile, <<<YAML
+                file_put_contents($configFile, <<<'YAML'
                 file_format: "1.2"
 
                 tracer_provider:
                   sampler:
                     jaeger_remote/development:
-                      endpoint: http://127.0.0.1:$port
+                      endpoint: ${env:OTEL_TEST_JAEGER_REMOTE_ENDPOINT}
                       interval: 50
                   processors:
                     - simple:
@@ -688,7 +693,10 @@ final class ConfigSamplingTest extends TestCase {
                           console:
                 YAML);
 
-                return ['OTEL_CONFIG_FILE' => $configFile];
+                return [
+                    'OTEL_CONFIG_FILE' => $configFile,
+                    'OTEL_TEST_JAEGER_REMOTE_ENDPOINT' => 'http://127.0.0.1:' . $port,
+                ];
             },
             static function (): void {
                 /*

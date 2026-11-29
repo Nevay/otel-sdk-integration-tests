@@ -623,7 +623,7 @@ final class ConfigLogRecordTest extends TestCase {
 
         try {
             $this->runOTelConfig(
-                <<<YAML
+                <<<'YAML'
                 file_format: "1.2"
 
                 logger_provider:
@@ -631,12 +631,14 @@ final class ConfigLogRecordTest extends TestCase {
                     - batch:
                         exporter:
                           otlp_file/development:
-                            output_stream: "file://{$file}"
+                            output_stream: "file://${env:OTEL_TEST_LOG_FILE_OUTPUT_PATH}"
                 YAML, static function (): void {
                 Globals::loggerProvider()
                     ->getLogger('config-test')
                     ->emit(new LogRecord('file-log'));
-            });
+            },
+                'OTEL_TEST_LOG_FILE_OUTPUT_PATH=' . $file,
+            );
 
             $payloads = array_values(array_filter(
                 explode("\n", (string) file_get_contents($file)),

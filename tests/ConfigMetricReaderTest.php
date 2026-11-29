@@ -1386,7 +1386,7 @@ final class ConfigMetricReaderTest extends TestCase {
 
         try {
             $this->runOTelConfig(
-                <<<YAML
+                <<<'YAML'
                 file_format: "1.2"
 
                 meter_provider:
@@ -1395,13 +1395,15 @@ final class ConfigMetricReaderTest extends TestCase {
                         interval: 60000
                         exporter:
                           otlp_file/development:
-                            output_stream: "file://{$file}"
+                            output_stream: "file://${env:OTEL_TEST_METRIC_FILE_OUTPUT_PATH}"
                 YAML, static function (): void {
                 Globals::meterProvider()
                     ->getMeter('config-test')
                     ->createCounter('file-metrics.counter', 'requests')
                     ->add(5);
-            });
+            },
+                'OTEL_TEST_METRIC_FILE_OUTPUT_PATH=' . $file,
+            );
 
             $payloads = array_values(array_filter(
                 explode("\n", (string) file_get_contents($file)),
@@ -1445,7 +1447,7 @@ final class ConfigMetricReaderTest extends TestCase {
              * applies: each periodic export carries the total since start.
              */
             $output = $this->runOTelConfig(
-                <<<YAML
+                <<<'YAML'
                 file_format: "1.2"
 
                 meter_provider:
@@ -1454,7 +1456,7 @@ final class ConfigMetricReaderTest extends TestCase {
                         interval: 300
                         exporter:
                           otlp_file/development:
-                            output_stream: "file://{$file}"
+                            output_stream: "file://${env:OTEL_TEST_METRIC_FILE_OUTPUT_PATH}"
                 YAML,
                 static function (): void {
                     $counter = Globals::meterProvider()
@@ -1471,6 +1473,7 @@ final class ConfigMetricReaderTest extends TestCase {
 
                     echo 'done';
                 },
+                'OTEL_TEST_METRIC_FILE_OUTPUT_PATH=' . $file,
             );
 
             self::assertSame('done', $output);
@@ -1540,7 +1543,7 @@ final class ConfigMetricReaderTest extends TestCase {
              * bounds and bucket counts instead of an exponential scale.
              */
             $this->runOTelConfig(
-                <<<YAML
+                <<<'YAML'
                 file_format: "1.2"
 
                 meter_provider:
@@ -1549,7 +1552,7 @@ final class ConfigMetricReaderTest extends TestCase {
                         interval: 60000
                         exporter:
                           otlp_file/development:
-                            output_stream: "file://{$file}"
+                            output_stream: "file://${env:OTEL_TEST_METRIC_FILE_OUTPUT_PATH}"
                 YAML, static function (): void {
                 $histogram = Globals::meterProvider()->getMeter('config-test')
                     ->createHistogram('default-agg.histogram');
@@ -1557,7 +1560,9 @@ final class ConfigMetricReaderTest extends TestCase {
                 foreach ([0.5, 1, 2, 4, 8, 16] as $value) {
                     $histogram->record($value);
                 }
-            });
+            },
+                'OTEL_TEST_METRIC_FILE_OUTPUT_PATH=' . $file,
+            );
 
             $payloads = array_values(array_filter(
                 explode("\n", (string) file_get_contents($file)),

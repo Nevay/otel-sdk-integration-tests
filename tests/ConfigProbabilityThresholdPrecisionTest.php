@@ -286,22 +286,19 @@ final class ConfigProbabilityThresholdPrecisionTest extends TestCase {
         $exportsBefore = count($this->traces);
 
         $output = $this->runOTelConfig(
-            sprintf(
-                <<<'YAML'
-                file_format: "1.2"
+            <<<'YAML'
+            file_format: "1.2"
 
-                tracer_provider:
-                  sampler:
-                    probability/development:
-                      ratio: %s
-                  processors:
-                    - batch:
-                        exporter:
-                          otlp_http:
-                            endpoint: ${env:OTEL_EXPORTER_OTLP_TRACES_ENDPOINT}
-                YAML,
-                $ratio,
-            ),
+            tracer_provider:
+              sampler:
+                probability/development:
+                  ratio: ${env:OTEL_TEST_PROBABILITY_RATIO}
+              processors:
+                - batch:
+                    exporter:
+                      otlp_http:
+                        endpoint: ${env:OTEL_EXPORTER_OTLP_TRACES_ENDPOINT}
+            YAML,
             static function () use ($spanName): void {
                 $remoteParent = SpanContext::createFromRemoteParent(
                     self::MAX_RANDOMNESS_REMOTE_PARENT['trace_id'],
@@ -318,6 +315,7 @@ final class ConfigProbabilityThresholdPrecisionTest extends TestCase {
                 self::emitSpanContext($span->getContext());
                 $span->end();
             },
+            'OTEL_TEST_PROBABILITY_RATIO=' . $ratio,
         );
 
         $context = json_decode(trim($output), true, 512, JSON_THROW_ON_ERROR);

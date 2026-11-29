@@ -734,7 +734,12 @@ final class ConfigProbabilitySamplerTest extends TestCase {
             }
         };
 
-        $ruleBasedConfig = static fn (string $ratio): string => <<<YAML
+        /*
+         * The configuration is identical for every ratio; the ratio this test
+         * varies is carried by the environment, so the block below is a
+         * document that could be pasted into OTEL_CONFIG_FILE unchanged.
+         */
+        $ruleBasedConfig = <<<'YAML'
             file_format: "1.2"
 
             tracer_provider:
@@ -747,7 +752,7 @@ final class ConfigProbabilitySamplerTest extends TestCase {
                           values: [ratio]
                         sampler:
                           probability:
-                            ratio: {$ratio}
+                            ratio: ${env:OTEL_TEST_RULE_PROBABILITY_RATIO}
                       - attribute_values:
                           key: route
                           values: [always]
@@ -757,7 +762,7 @@ final class ConfigProbabilitySamplerTest extends TestCase {
                 - batch:
                     exporter:
                       otlp_http:
-                        endpoint: \${env:OTEL_EXPORTER_OTLP_TRACES_ENDPOINT}
+                        endpoint: ${env:OTEL_EXPORTER_OTLP_TRACES_ENDPOINT}
             YAML;
 
         $fixtures = [
@@ -794,7 +799,11 @@ final class ConfigProbabilitySamplerTest extends TestCase {
         };
 
         /* The lower sampling probability ... */
-        $decisions = $collectDecisions($this->runOTelConfig($ruleBasedConfig('0.25'), $emitFixtureSpans));
+        $decisions = $collectDecisions($this->runOTelConfig(
+            $ruleBasedConfig,
+            $emitFixtureSpans,
+            'OTEL_TEST_RULE_PROBABILITY_RATIO=0.25',
+        ));
 
         self::assertSame(
             [
@@ -809,7 +818,11 @@ final class ConfigProbabilitySamplerTest extends TestCase {
         self::assertSpanNames(['rule-high', 'rule-other']);
 
         /* ...then the higher one, with the same rule stage and the same spans. */
-        $decisions = $collectDecisions($this->runOTelConfig($ruleBasedConfig('0.5'), $emitFixtureSpans));
+        $decisions = $collectDecisions($this->runOTelConfig(
+            $ruleBasedConfig,
+            $emitFixtureSpans,
+            'OTEL_TEST_RULE_PROBABILITY_RATIO=0.5',
+        ));
 
         self::assertSame(
             [
