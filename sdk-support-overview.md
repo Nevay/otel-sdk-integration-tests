@@ -5,19 +5,19 @@ test that verifies specification-defined behavior — against the two SDKs under
 `sdks/`. Generated from full suite runs (JUnit logs); regenerate with
 `make test-all`, which writes `.junit-<sdk>.xml` for both SDKs.
 
-- **tbachert run:** 441 tests executed, **441 passing / 0 failing** (`spec` +
+- **tbachert run:** 450 tests executed, **450 passing / 0 failing** (`spec` +
   `tbachert` groups): the whole shared `spec` group passes, as do the 4
   vendor-specific tests.
-- **official run:** 443 tests executed, **340 passing / 103 failing**
-  (`spec` + `official` groups). All 103 failures are shared spec tests: 26 in
-  environment-variable mode, 77 in configuration-file mode. As the JUnit log
-  splits them: **12 errors, 91 assertion failures**. All 12 errors are the
+- **official run:** 452 tests executed, **348 passing / 104 failing**
+  (`spec` + `official` groups). All 104 failures are shared spec tests: 26 in
+  environment-variable mode, 78 in configuration-file mode. As the JUnit log
+  splits them: **12 errors, 92 assertion failures**. All 12 errors are the
   Prometheus exporter tests (11 configuration-file, 1 environment-variable),
   which fail before the SDK is built; every other failure is an assertion about
   exported data or emitted output.
 
-The matrix covers the 437 shared `spec` tests (163 environment-variable mode,
-274 configuration-file mode per SDK); vendor-specific tests
+The matrix covers the 446 shared `spec` tests (163 environment-variable mode,
+283 configuration-file mode per SDK); vendor-specific tests
 (`TbachertSpecificTest`, `OfficialSpecificTest`) are documented in the README
 and are not part of this overview. A test that verifies specification-defined
 behavior is kept and reported when an SDK fails it, rather than relaxed or
@@ -33,7 +33,7 @@ config-file equivalent (env-only).
 Legend: ✅ all passing · 🟨 only `async`-group tests failing (passing once the
 `async` tests are excluded) · ⚠️ partially passing · ❌ fully failing · – no tests
 for that mode. Each spec test is counted in exactly one cell; the "Upstream
-tracking" table at the bottom accounts for all 103 official failures by root
+tracking" table at the bottom accounts for all 104 official failures by root
 cause.
 
 Accounting is machine-checkable: `matrix-map.json` assigns every spec test to
@@ -96,9 +96,9 @@ Footnotes are collected below the tables.
 | Behavior | tbachert env | tbachert config | official env | official config |
 |---|---|---|---|---|
 | End-to-end span export & cross-service context propagation (incl. mixed env/config-file services) | ✅ 1/1 | ✅ 2/2 | ✅ 1/1 | ✅ 2/2 |
-| Sampling: always_on/off, trace-id ratio, parent-based (simple samplers) | ✅ 11/11 | ✅ 12/12 | ⚠️ 10/11² | ✅ 12/12 |
-| Composite samplers in configuration mode: `rule_based` routing, `probability` and `parent_threshold` trace-state behaviour | – | ✅ 27/27 | – | ⚠️ 26/27³ ⁴ |
-| `always_record` sampler (node that exists only in data model 1.2) | – | ✅ 1/1 | – | ❌ 0/1⁵ |
+| Sampling: always_on/off, trace-id ratio, parent-based (simple samplers) | ✅ 11/11 | ✅ 15/15 | ⚠️ 10/11² | ✅ 15/15 |
+| Composite samplers in configuration mode: `rule_based` routing, `probability` and `parent_threshold` trace-state behaviour | – | ✅ 32/32 | – | ⚠️ 31/32³ ⁴ |
+| `always_record` sampler (node that exists only in data model 1.2) | – | ✅ 2/2 | – | ❌ 0/2⁵ |
 | `jaeger_remote` sampler (remote dial, strategies, initial sampler) | ✅ 5/5 | ✅ 3/3 | ❌ 0/5⁶ | ❌ 0/3⁶ |
 | Span & attribute limits (count, value length, depth) | ✅ 11/11 | ✅ 6/6 | ⚠️ 10/11² | ⚠️ 3/6⁷ |
 | Batch & simple span processors | ✅ 5/5 | ✅ 5/5 | ⚠️ 4/5⁸ | ✅ 5/5 |
@@ -114,7 +114,7 @@ Footnotes are collected below the tables.
 </details>
 
 <details>
-<summary>Sampling: always_on/off, trace-id ratio, parent-based (simple samplers) — 23 tests (11 env · 12 config)</summary>
+<summary>Sampling: always_on/off, trace-id ratio, parent-based (simple samplers) — 26 tests (11 env · 15 config)</summary>
 
 - `ConfigSamplingTest::testAlwaysOffSampler` — tbachert ✅ · official ✅
 - `ConfigSamplingTest::testAlwaysOnSampler` — tbachert ✅ · official ✅
@@ -124,7 +124,10 @@ Footnotes are collected below the tables.
 - `ConfigSamplingTest::testParentBasedSamplerHonorsPerParentOriginSamplers` — tbachert ✅ · official ✅
 - `ConfigSamplingTest::testParentBasedSamplerRootAlwaysOff` — tbachert ✅ · official ✅
 - `ConfigSamplingTest::testParentBasedSamplerRootRatioZeroStillSamplesRemoteChild` — tbachert ✅ · official ✅
+- `ConfigSamplingTest::testParentBasedSamplerWithoutRootDefaultsToAlwaysOn` — tbachert ✅ · official ✅
 - `ConfigSamplingTest::testTraceIdRatioBasedSampler` — tbachert ✅ · official ✅
+- `ConfigSamplingTest::testTraceIdRatioBasedSamplerIgnoresParentSampledFlag` — tbachert ✅ · official ✅
+- `ConfigSamplingTest::testTraceIdRatioBasedSamplerMonotonicAcrossRatios` — tbachert ✅ · official ✅
 - `ConfigSamplingTest::testTraceIdRatioBasedSamplerSamplesOnlyAFractionOfSpans` — tbachert ✅ · official ✅
 - `ConfigSamplingTest::testTraceIdRatioBasedSamplerWarnsWhenUsedAsChildSampler` — tbachert ✅ · official ✅
 - `ConfigSamplingTest::testTraceIdRatioBasedSamplerZero` — tbachert ✅ · official ✅
@@ -143,21 +146,25 @@ Footnotes are collected below the tables.
 </details>
 
 <details>
-<summary>Composite samplers in configuration mode: `rule_based` routing, `probability` and `parent_threshold` trace-state behaviour — 27 tests (0 env · 27 config)</summary>
+<summary>Composite samplers in configuration mode: `rule_based` routing, `probability` and `parent_threshold` trace-state behaviour — 32 tests (0 env · 32 config)</summary>
 
 - `ConfigProbabilitySamplerTest::testComposableProbabilitySampler` — tbachert ✅ · official ✅
 - `ConfigProbabilitySamplerTest::testComposableProbabilitySamplerConsistentAcrossThresholds` — tbachert ✅ · official ✅
 - `ConfigProbabilitySamplerTest::testComposableProbabilitySamplerDefaultsToRatioOne` — tbachert ✅ · official ✅
 - `ConfigProbabilitySamplerTest::testComposableProbabilitySamplerUsesPropagatedExplicitRandomness` — tbachert ✅ · official ✅
 - `ConfigProbabilitySamplerTest::testComposableProbabilitySamplerWritesThresholdTraceState` — tbachert ✅ · official ✅
+- `ConfigProbabilitySamplerTest::testCompositeAlwaysOnWritesZeroThreshold` — tbachert ✅ · official ✅
 - `ConfigProbabilitySamplerTest::testParentThresholdSamplerFollowsSampledRemoteParent` — tbachert ✅ · official ✅
 - `ConfigProbabilitySamplerTest::testParentThresholdSamplerInheritsRemoteParentThreshold` — tbachert ✅ · official ✅
+- `ConfigProbabilitySamplerTest::testParentThresholdSamplerRequiresRoot` — tbachert ✅ · official ✅
+- `ConfigProbabilitySamplerTest::testParentThresholdSamplerSampledParentWithoutThresholdOmitsThreshold` — tbachert ✅ · official ✅
 - `ConfigProbabilitySamplerTest::testProbabilitySamplerDecidesFromExplicitRandomnessAndKeepsItOnDrop` — tbachert ✅ · official ✅
 - `ConfigProbabilitySamplerTest::testProbabilitySamplerIgnoresInvalidExplicitRandomness` — tbachert ✅ · official ✅
 - `ConfigProbabilitySamplerTest::testProbabilitySamplerPreservesPropagatedExplicitRandomness` — tbachert ✅ · official ✅
 - `ConfigProbabilitySamplerTest::testProbabilitySamplerThresholdMatchesSamplingDecisions` — tbachert ✅ · official ✅
 - `ConfigProbabilitySamplerTest::testProbabilitySamplerTraceStatePropagatesToChildSpans` — tbachert ✅ · official ✅
 - `ConfigProbabilitySamplerTest::testProbabilitySamplerWritesThresholdTraceState` — tbachert ✅ · official ✅
+- `ConfigProbabilitySamplerTest::testRuleBasedSamplerDoesNotConditionThresholdOnRandomness` — tbachert ✅ · official ✅
 - `ConfigProbabilityThresholdPrecisionTest::testProbabilitySamplerThresholdAtMaximumThresholdGridBoundary` — tbachert ✅ · official ✅
 - `ConfigProbabilityThresholdPrecisionTest::testProbabilitySamplerThresholdAtMinimumValidProbability` — tbachert ✅ · official ✅
 - `ConfigProbabilityThresholdPrecisionTest::testProbabilitySamplerThresholdOmitsTrailingZeros` — tbachert ✅ · official ✅
@@ -169,6 +176,7 @@ Footnotes are collected below the tables.
 - `ConfigSamplingTest::testRuleBasedSamplerMatchesAttributePatterns` — tbachert ✅ · official ✅
 - `ConfigSamplingTest::testRuleBasedSamplerMatchesLocalParentOrigin` — tbachert ✅ · official ✅
 - `ConfigSamplingTest::testRuleBasedSamplerMatchesParentOrigin` — tbachert ✅ · official ✅
+- `ConfigSamplingTest::testRuleBasedSamplerRejectsExplicitEmptyRules` — tbachert ✅ · official ✅
 - `ConfigSamplingTest::testRuleBasedSamplerRoutesByRemainingSpanKinds` — tbachert ✅ · official ✅
 - `ConfigSamplingTest::testRuleBasedSamplerRoutesBySpanKindAndAttributes` — tbachert ✅ · official ✅
 - `ConfigSamplingTest::testRuleBasedSamplerWithoutRulesDropsAllSpans` — tbachert ✅ · official ✅
@@ -176,9 +184,10 @@ Footnotes are collected below the tables.
 </details>
 
 <details>
-<summary>`always_record` sampler (node that exists only in data model 1.2) — 1 tests (0 env · 1 config)</summary>
+<summary>`always_record` sampler (node that exists only in data model 1.2) — 2 tests (0 env · 2 config)</summary>
 
 - `ConfigSamplingTest::testAlwaysRecordSamplerRecordsWithoutReporting` — tbachert ✅ · official ❌
+- `ConfigSamplingTest::testAlwaysRecordSamplerRequiresRoot` — tbachert ✅ · official ❌
 
 </details>
 
@@ -880,9 +889,9 @@ coverage in this cell is SHOULD-level or supplemental-guidance coverage, and the
 cross-SDK difference it measured is an implementation-defined warning (no failing
 test).** `ConfigProbabilitySamplerTest` passes in full on both SDKs in this run.
 Its valid-`rv` propagation assertions are SHOULD-level coverage that both SDKs
-satisfy (`trace-tracestate-handling.md:169-170`, "Explicit randomness values …
+satisfy (`trace/tracestate-handling.md:170-171`, "Explicit randomness values …
 SHOULD NOT be erased"). Its parent-threshold assertions follow the supplemental
-guidance that section declares at `tracestate-probability-sampling.md:237-241`,
+guidance that section declares at `trace/tracestate-probability-sampling.md:237-241`,
 not a normative requirement. What the two SDKs show in that area is a difference in the self-diagnostic, not
 in the decision: for a parent whose
 threshold is apparently inconsistent with its sampled flag, both SDKs erase the
@@ -900,10 +909,10 @@ in that spot is a conformance gap. The failure in this cell is footnote ⁴, for
 `open-telemetry/sdk`; it is not caused by what this footnote describes.  
 ⁴ **Sampler compatibility warnings: both are asserted presence-only, and
 official omits one of them (1 test).** `ConfigSamplingTest` covers the two
-warnings the specification requires: `trace/sdk.md:516-517`, a
+warnings the specification requires: `trace/sdk.md:528-530`, a
 `TraceIdRatioBased` sampler queried with a non-empty parent span context
 (`testTraceIdRatioBasedSamplerWarnsWhenUsedAsChildSampler`, passing on both
-SDKs), and `trace/sdk.md:582-584`, a probability sampler presuming TraceID
+SDKs), and `trace/sdk.md:594-598`, a probability sampler presuming TraceID
 randomness while the Trace random flag is unset
 (`testProbabilitySamplerWarnsWhenTraceRandomFlagIsNotSet`, the failing test).
 Both spec statements are explicitly illustrative — "SHOULD emit a warning **such
@@ -942,14 +951,19 @@ why the node under test had an effect: probes on official show
 the `ot=th:…` tracestate entry that `always_on` in the same position did not
 write, and the same node with `ratio: 0.0` dropped a child of a sampled remote
 parent that a default parent-based sampler would have kept.  
-⁵ **`always_record` (1 test).** The sampler node exists only in data model 1.2
+⁵ **`always_record` (2 tests).** The sampler node exists only in data model 1.2
 (`AlwaysRecordSampler` appears in the v1.2.0 and main configuration schemas, not
 in v1.0.0 or v1.1.0), so the configuration is rejected before the SDK is built:
 `component "opentelemetry\sdk\trace\samplerinterface" uses unknown provider
 "always_record", available providers are "always_off", "always_on",
 "composite/development", "parent_based", "probability/development",
 "trace_id_ratio_based"`. Same missing newer data model as the data-model row of
-the tracking table.  
+the tracking table. The second test configures `always_record` without its
+required `root` child and asserts that the rejection diagnostic names that
+missing child; official's diagnostic names the unknown provider instead, so the
+test fails on an assertion about the diagnostic rather than on a missing
+initialisation error — the `always_record` part of the assertion passes and the
+`root` part is what fails. tbachert has the node and passes both tests.  
 ⁶ **`jaeger_remote` is not implemented (8 tests: 5 env, 3 configuration).**
 `OTEL_TRACES_SAMPLER=jaeger_remote` aborts initialization with
 `unknown sampler: jaeger_remote` (4 env tests), and the
@@ -1213,10 +1227,10 @@ newer-data-model row of the tracking table.
 
 ## Upstream tracking (official SDK failures, by root cause)
 
-### `open-telemetry/sdk` — 103 failing spec tests
+### `open-telemetry/sdk` — 104 failing spec tests
 
 Grouped by the defect they measure. Of these, 12 are
-errors raised before the SDK was built (all Prometheus) and 91 are assertion
+errors raised before the SDK was built (all Prometheus) and 92 are assertion
 failures.
 
 | Failing group | Tests | Tracking |
@@ -1224,7 +1238,7 @@ failures.
 | Periodic `MetricReader` never repeats a collection: interval ignored, delta temporality and cumulative start timestamps unobservable, multi-collection pipeline behavior unobservable (12 `async`-group tests) | 12 | [#1884](https://github.com/open-telemetry/opentelemetry-php/issues/1884) (open) |
 | Prometheus exporter: no provider for the `pull` meter-reader type (11 configuration tests), no env exporter factory for `prometheus` (1 env test) | 12 | not reported upstream (by decision) |
 | Invalid environment values are not tolerated: an unrecognized sampler and an unrecognized protocol identifier abort initialization (2 tests), as do unparseable numeric values — an invalid `OTEL_TRACES_SAMPLER_ARG` in two settings and `OTEL_ATTRIBUTE_COUNT_LIMIT` (3 tests); a malformed entry in `OTEL_RESOURCE_ATTRIBUTES` discards the valid entries in the same list (1 test) | 6 | unrecognized enum values: [#2137](https://github.com/open-telemetry/opentelemetry-php/issues/2137) (open, no fix in progress); unparseable numeric values: [#2136](https://github.com/open-telemetry/opentelemetry-php/issues/2136) (open), with [PR #2144](https://github.com/open-telemetry/opentelemetry-php/pull/2144) open against it; the `OTEL_RESOURCE_ATTRIBUTES` list handling untracked |
-| Configuration nodes absent from the implemented data model 1.0 are rejected by its schema — 1.2-only: `view_matching_mode/development` (6), `max_request_size`/`max_response_size` (7), `attribute_value_depth_limit` (3), `always_record` (1); where the 1.0 schema has no such node and data model 1.1 introduces it: `max_export_batch_size` under a periodic metric reader (2), `id_generator` (1), `event_to_span_event_bridge/development` (1). Only the metric placement of `max_export_batch_size` is newer: it is a 1.0 node of the batch log record and batch span processors, and those tests pass on both SDKs | 21 | newer data model targeted by [PR #2050](https://github.com/open-telemetry/opentelemetry-php/pull/2050) (draft, partially superseded by the merged [PR #2068](https://github.com/open-telemetry/opentelemetry-php/pull/2068)); the individual nodes untracked (including `max_response_size`; see footnote ²¹ for what its configurability difference does and does not amount to) |
+| Configuration nodes absent from the implemented data model 1.0 are rejected by its schema — 1.2-only: `view_matching_mode/development` (6), `max_request_size`/`max_response_size` (7), `attribute_value_depth_limit` (3), `always_record` (2); where the 1.0 schema has no such node and data model 1.1 introduces it: `max_export_batch_size` under a periodic metric reader (2), `id_generator` (1), `event_to_span_event_bridge/development` (1). Only the metric placement of `max_export_batch_size` is newer: it is a 1.0 node of the batch log record and batch span processors, and those tests pass on both SDKs | 22 | newer data model targeted by [PR #2050](https://github.com/open-telemetry/opentelemetry-php/pull/2050) (draft, partially superseded by the merged [PR #2068](https://github.com/open-telemetry/opentelemetry-php/pull/2068)); the individual nodes untracked (including `max_response_size`; see footnote ²¹ for what its configurability difference does and does not amount to) |
 | Cardinality limits parsed but not applied: no overflow series, no per-instrument-type limits | 9 | untracked |
 | `jaeger_remote` sampler not implemented (5 env, 3 configuration) | 8 | untracked |
 | `OTEL_ENTITIES` env detector not implemented (7 env, 1 configuration) | 8 | untracked |
@@ -1239,11 +1253,11 @@ failures.
 | `OTEL_LOG_LEVEL` in configuration mode: the configured level applies to component-creation diagnostics only, so an SDK-internal span-limit diagnostic survives `log_level: error` | 1 | [#2132](https://github.com/open-telemetry/opentelemetry-php/issues/2132) (open) for the static internal logger; [PR #2145](https://github.com/open-telemetry/opentelemetry-php/pull/2145) open against the metrics part of it |
 | Accepted but unenforced limits: log record attribute count/length limits, and the default attribute value-depth limit (whose asserted value, 64, is itself specified only in data model 1.2) | 2 | untracked |
 | An explicit `meter_provider.views: null` is accepted where the suite asserts rejection; the suite pins the strict reading of the model's nullability encoding (1 configuration test, footnote ²⁴) | 1 | no confirmed defect; to be raised upstream as a question about `null` on a non-required `array`-typed node, not reported upstream |
-| **Total** | **103** | |
+| **Total** | **104** | |
 
 Caveats:
 
-- 21 of the failures measure the *missing newer data model*, not a broken
+- 22 of the failures measure the *missing newer data model*, not a broken
   feature: those nodes are not part of the 1.0 schema the SDK implements, so the
   configuration is rejected before the feature can run. They are counted as
   failures because the suite describes the current configuration surface; they
@@ -1286,3 +1300,32 @@ Caveats:
   the JS SDK decodes keys. The suite therefore pins the de facto cross-language
   behavior (`EnvResourceTest::testResourceAttributesDecodeValuesButNotKeys`);
   a single-SDK "fix" would break parity with the other six implementations.
+- `ConfigProbabilityThresholdPrecisionTest::testProbabilitySamplerThresholdPrecisionAppliesToSignificantDigits`
+  pins a **recommendation**, not a requirement, so it is not a conformance
+  claim. `trace/tracestate-probability-sampling.md:435` states that "OpenTelemetry
+  SDKs are recommended to use 4 digits of precision by default", and the
+  reference conversion whose precision-4 column supplies the asserted thresholds
+  sits under the "Converting floating-point probability to threshold value"
+  heading (`:375`), which the `Algorithms` preamble immediately above it opens
+  with "The following examples are in Python3. They are intended as examples only
+  for clarity, and not as a suggested implementation." (`:372-373`). The normative content is the
+  rejection-threshold formula `Rejection_Threshold = (1 - Sampling_Probability) *
+  2^56` (`:98-100`) and the encoding rules — hexadecimal, no leading `0x`,
+  trailing zeros omitted, `th:0` for a zero threshold (`:457-470`) — and those
+  are what the class's other three tests assert. Both SDKs here happen to
+  implement 4-digit precision, so this test measures adherence to a
+  recommendation: a conforming implementation that rounds the threshold
+  differently would not be detected.
+- `ConfigSamplingTest::testTraceIdRatioBasedSamplerSamplesOnlyAFractionOfSpans`
+  asserts that a `trace_id_ratio_based` sampler configured at `ratio: 0.5`
+  exports some but not all of 100 spans. That is an implementation-behaviour
+  check, not a conformance assertion: `trace/sdk.md:520-521` says of this
+  sampler "**WARNING:** The exact algorithm was never specified. This sampler is
+  not defined so as to be compatible with any other SDK, therefore is considered
+  unstable." The normative `TraceIdRatioBased` requirements — ignoring the parent
+  `SampledFlag` (`trace/sdk.md:490`) and sampling everything a lower probability
+  would sample (`:510-511`) — are asserted by
+  `testTraceIdRatioBasedSamplerIgnoresParentSampledFlag` and
+  `testTraceIdRatioBasedSamplerMonotonicAcrossRatios`. This test is also the
+  only non-deterministic assertion in the sampling rows: it draws random
+  TraceIDs, so its bounds are probabilistic rather than fixed.

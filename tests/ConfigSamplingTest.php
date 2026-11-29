@@ -235,7 +235,11 @@ final class ConfigSamplingTest extends TestCase {
                 $root = $tracer->spanBuilder('dropped-root')->startSpan();
                 $root->end();
 
-                // Child of a sampled remote parent: parent decision wins.
+                /*
+                 * Child of a sampled local parent: SpanContext::create()
+                 * builds an in-process (local) span context, so the default
+                 * local_parent_sampled sampler (always_on) applies.
+                 */
                 $remoteParent = SpanContext::create(
                     '4193e569320548f7b71d4c5a750d504c',
                     '6e0c63258deeeff4',
@@ -333,6 +337,46 @@ final class ConfigSamplingTest extends TestCase {
 
 
     #[Group('sampler')]
+    public function testAlwaysRecordSamplerRequiresRoot(): void {
+        /*
+         * "Required parameters: root(Sampler)" (specification_trace_sdk.md
+         * lines 668-671), and oc_schema.json:116-117 lists "root" in
+         * AlwaysRecordSampler.required.
+         *
+         * The diagnostic must name the missing child rather than merely report
+         * a failure: open-telemetry/sdk has no always_record configuration
+         * provider at all, so a bare "creation failed" assertion would pass
+         * there for the wrong reason - the documented missing-node gap, not
+         * this requirement.
+         */
+        $this->runOTelConfigExpectingInitError(
+            <<<'YAML'
+            file_format: "1.2"
+
+            tracer_provider:
+              sampler:
+                always_record:
+              processors:
+                - batch:
+                    exporter:
+                      otlp_http:
+                        endpoint: ${env:OTEL_EXPORTER_OTLP_TRACES_ENDPOINT}
+            YAML,
+            static function (): void {
+                Globals::tracerProvider()->getTracer('config-test')
+                    ->spanBuilder('always-record-no-root')
+                    ->startSpan()
+                    ->end();
+            },
+        );
+
+        self::assertStringContainsString('always_record', $this->lastStderr);
+        self::assertStringContainsString('root', $this->lastStderr);
+
+        self::assertSame([], $this->traces);
+    }
+
+    #[Group('sampler')]
     public function testAlwaysRecordSamplerRecordsWithoutReporting(): void
     {
         $out = $this->runOTelConfig(
@@ -413,6 +457,158 @@ final class ConfigSamplingTest extends TestCase {
 
         self::assertNotSame(0, $count);
         self::assertNotSame(100, $count);
+    }
+
+    #[Group('sampler')]
+    public function testTraceIdRatioBasedSamplerIgnoresParentSampledFlag(): void {
+        /*
+         * "The TraceIdRatioBased MUST ignore the parent SampledFlag"
+         * (specification_trace_sdk.md line 490). Both directions are needed:
+         * a ratio of zero drops the child of a sampled parent, and a ratio of
+         * one keeps the child of an unsampled parent.
+         */
+        $this->runOTelConfig(
+            <<<'YAML'
+            file_format: "1.2"
+
+            tracer_provider:
+              sampler:
+                trace_id_ratio_based:
+                  ratio: 0.0
+              processors:
+                - batch:
+                    exporter:
+                      otlp_http:
+                        endpoint: ${env:OTEL_EXPORTER_OTLP_TRACES_ENDPOINT}
+            YAML,
+            static function (): void {
+                $sampledParent = SpanContext::createFromRemoteParent(
+                    '4193e569320548f7b71d4c5a750d504c',
+                    '6e0c63258deeeff4',
+                    TraceFlags::SAMPLED,
+                );
+
+                Globals::tracerProvider()->getTracer('config-test')
+                    ->spanBuilder('ratio-zero-under-sampled-parent')
+                    ->setParent(Context::getCurrent()->withContextValue(Span::wrap($sampledParent)))
+                    ->startSpan()
+                    ->end();
+            },
+        );
+
+        self::assertSpanNames([]);
+
+        $this->runOTelConfig(
+            <<<'YAML'
+            file_format: "1.2"
+
+            tracer_provider:
+              sampler:
+                trace_id_ratio_based:
+                  ratio: 1.0
+              processors:
+                - batch:
+                    exporter:
+                      otlp_http:
+                        endpoint: ${env:OTEL_EXPORTER_OTLP_TRACES_ENDPOINT}
+            YAML,
+            static function (): void {
+                $unsampledParent = SpanContext::createFromRemoteParent(
+                    '4193e569320548f7b71d4c5a750d504c',
+                    '6e0c63258deeeff4',
+                    TraceFlags::DEFAULT,
+                );
+
+                Globals::tracerProvider()->getTracer('config-test')
+                    ->spanBuilder('ratio-one-under-unsampled-parent')
+                    ->setParent(Context::getCurrent()->withContextValue(Span::wrap($unsampledParent)))
+                    ->startSpan()
+                    ->end();
+            },
+        );
+
+        self::assertSpanNames(['ratio-one-under-unsampled-parent']);
+    }
+
+    #[Group('sampler')]
+    public function testTraceIdRatioBasedSamplerMonotonicAcrossRatios(): void {
+        /*
+         * "A TraceIdRatioBased sampler with a given sampling probability MUST
+         * also sample all traces that any TraceIdRatioBased sampler with a
+         * lower sampling probability would sample" (specification_trace_sdk.md
+         * lines 510-511).
+         *
+         * The fixture trace IDs make the comparison non-vacuous: their
+         * rightmost 56 bits are 0x2345... and 0x1d4c... (below the rejection
+         * thresholds of both ratios), 0x9000... (between the threshold of a
+         * ratio of one quarter and that of a ratio of one half), and 0xd0a8...
+         * and 0xffff... (above both). That fixture property is a sanity check
+         * on the test data, not a normative claim about how an SDK derives
+         * randomness from a trace ID.
+         */
+        $emitFixtureSpans = static function (): void {
+            $tracer = Globals::tracerProvider()->getTracer('config-test');
+
+            foreach ([
+                'ratio-low-1' => '0123456789abcdef0123456789abcdef',
+                'ratio-low-2' => '4193e569320548f7b71d4c5a750d504c',
+                'ratio-middle' => '4193e569320548f7b790000000000000',
+                'ratio-high-1' => '4193e569320548f7b7d0a8f5e4d3c2b1',
+                'ratio-high-2' => 'ffffffffffffffffffffffffffffffff',
+            ] as $name => $traceId) {
+                /*
+                 * A remote parent fixes the trace id, so the decision is made
+                 * for a known trace instead of a randomly generated one.
+                 */
+                $parent = SpanContext::createFromRemoteParent(
+                    $traceId,
+                    '6e0c63258deeeff4',
+                    TraceFlags::DEFAULT,
+                );
+
+                $tracer
+                    ->spanBuilder($name)
+                    ->setParent(Context::getCurrent()->withContextValue(Span::wrap($parent)))
+                    ->startSpan()
+                    ->end();
+            }
+        };
+
+        $ratioConfig = static fn (string $ratio): string => <<<YAML
+            file_format: "1.2"
+
+            tracer_provider:
+              sampler:
+                trace_id_ratio_based:
+                  ratio: {$ratio}
+              processors:
+                - batch:
+                    exporter:
+                      otlp_http:
+                        endpoint: \${env:OTEL_EXPORTER_OTLP_TRACES_ENDPOINT}
+            YAML;
+
+        /* The lower sampling probability ... */
+        $this->runOTelConfig($ratioConfig('0.25'), $emitFixtureSpans);
+        $lowerRatio = $this->spanNames($this->combinedTracePayload());
+
+        self::assertSame(['ratio-high-1', 'ratio-high-2'], $lowerRatio);
+
+        /* ...then the higher one. The capture accumulates, so the decisions of
+         * this run are the names appended after the ones already captured.
+         */
+        $this->runOTelConfig($ratioConfig('0.5'), $emitFixtureSpans);
+        $all = $this->spanNames($this->combinedTracePayload());
+        $higherRatio = array_slice($all, count($lowerRatio));
+
+        self::assertSame(['ratio-middle', 'ratio-high-1', 'ratio-high-2'], $higherRatio);
+
+        self::assertSame(
+            [],
+            array_diff($lowerRatio, $higherRatio),
+            'A trace sampled at the lower ratio must also be sampled at the higher one.',
+        );
+        self::assertContains('ratio-middle', $higherRatio);
     }
 
     #[Group('sampler')]
@@ -694,6 +890,59 @@ final class ConfigSamplingTest extends TestCase {
     }
 
     #[Group('sampler')]
+    public function testParentBasedSamplerWithoutRootDefaultsToAlwaysOn(): void {
+        /*
+         * oc_schema.json, ParentBasedSampler (lines 2076-2079): "root" is an
+         * optional property - "If omitted, always_on is used." Only
+         * remote_parent_sampled is configured, so the root sampler must fall
+         * back to always_on while the configured child sampler still decides
+         * for children of remote parents.
+         */
+        $this->runOTelConfig(
+            <<<'YAML'
+            file_format: "1.2"
+
+            tracer_provider:
+              sampler:
+                parent_based:
+                  remote_parent_sampled:
+                    always_off:
+              processors:
+                - batch:
+                    exporter:
+                      otlp_http:
+                        endpoint: ${env:OTEL_EXPORTER_OTLP_TRACES_ENDPOINT}
+            YAML,
+            static function (): void {
+                $tracer = Globals::tracerProvider()->getTracer('config-test');
+
+                /* No root node configured: the default always_on root applies. */
+                $tracer->spanBuilder('root-kept')->startSpan()->end();
+
+                /*
+                 * Child of a sampled remote parent: the explicitly configured
+                 * remote_parent_sampled (always_off) applies. Without this
+                 * span the test could not tell a defaulted root sampler from a
+                 * sampler that ignores its configuration altogether.
+                 */
+                $sampledRemoteParent = SpanContext::createFromRemoteParent(
+                    '4193e569320548f7b71d4c5a750d504c',
+                    '6e0c63258deeeff4',
+                    TraceFlags::SAMPLED,
+                );
+
+                $tracer
+                    ->spanBuilder('remote-child-dropped')
+                    ->setParent(Context::getCurrent()->withContextValue(Span::wrap($sampledRemoteParent)))
+                    ->startSpan()
+                    ->end();
+            },
+        );
+
+        self::assertSpanNames(['root-kept']);
+    }
+
+    #[Group('sampler')]
     public function testRuleBasedSamplerWithoutRulesDropsAllSpans(): void {
         /*
          * A rule-based sampler without a rules list matches nothing: per the
@@ -722,6 +971,44 @@ final class ConfigSamplingTest extends TestCase {
         );
 
         self::assertSpanNames([]);
+    }
+
+    #[Group('sampler')]
+    public function testRuleBasedSamplerRejectsExplicitEmptyRules(): void {
+        /*
+         * The other half of the requirement asserted by
+         * ::testRuleBasedSamplerWithoutRulesDropsAllSpans. oc_schema.json puts
+         * "minItems: 1" on ExperimentalComposableRuleBasedSampler.rules (line
+         * 558), while the description of that same property keeps the key
+         * itself optional (line 562): "If omitted, no span is sampled."
+         *
+         * Omitting the key is valid and drops every span; present-but-empty is
+         * a schema violation and must fail Create.
+         */
+        $this->runOTelConfigExpectingInitError(
+            <<<'YAML'
+            file_format: "1.2"
+
+            tracer_provider:
+              sampler:
+                composite/development:
+                  rule_based:
+                    rules: []
+              processors:
+                - batch:
+                    exporter:
+                      otlp_http:
+                        endpoint: ${env:OTEL_EXPORTER_OTLP_TRACES_ENDPOINT}
+            YAML,
+            static function (): void {
+                Globals::tracerProvider()->getTracer('config-test')
+                    ->spanBuilder('rules-empty')
+                    ->startSpan()
+                    ->end();
+            },
+        );
+
+        self::assertSame([], $this->traces);
     }
 
     #[Group('sampler')]

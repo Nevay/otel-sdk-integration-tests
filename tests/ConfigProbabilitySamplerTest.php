@@ -247,6 +247,53 @@ final class ConfigProbabilitySamplerTest extends TestCase {
         );
     }
     #[Group('sampler')]
+    public function testCompositeAlwaysOnWritesZeroThreshold(): void {
+        $output = $this->runOTelConfig(
+            <<<'YAML'
+            file_format: "1.2"
+
+            tracer_provider:
+              sampler:
+                composite/development:
+                  always_on:
+              processors:
+                - batch:
+                    exporter:
+                      otlp_http:
+                        endpoint: ${env:OTEL_EXPORTER_OTLP_TRACES_ENDPOINT}
+            YAML,
+            static function (): void {
+                $span = Globals::tracerProvider()
+                    ->getTracer('config-test')
+                    ->spanBuilder('composite-always-on-th')
+                    ->startSpan();
+
+                self::emitSpanContext($span->getContext());
+                $span->end();
+            },
+        );
+
+        /*
+         * ComposableAlwaysOn "Always returns a SamplingIntent with threshold
+         * set to sample all spans (threshold = 0)" and "Sets
+         * adjusted_count_reliable to true" (specification_trace_sdk.md lines
+         * 732-735); for a positive decision the CompositeSampler then writes
+         * that threshold as the th sub-key of the OpenTelemetry TraceState
+         * (line 690).
+         *
+         * Only the sub-key is asserted: an SDK may add its own explicit
+         * randomness value alongside the threshold it was asked to write.
+         */
+        $context = json_decode(trim($output), true, 512, JSON_THROW_ON_ERROR);
+        $entries = self::traceStateEntries($context['ot'] ?? null);
+
+        self::assertSame(TraceFlags::SAMPLED, $context['flags'] & TraceFlags::SAMPLED);
+        self::assertArrayHasKey('th', $entries);
+        self::assertSame('0', $entries['th']);
+
+        self::assertSpanNames(['composite-always-on-th']);
+    }
+    #[Group('sampler')]
     public function testProbabilitySamplerTraceStatePropagatesToChildSpans(): void {
         $output = $this->runOTelConfig(
             <<<'YAML'
@@ -637,6 +684,146 @@ final class ConfigProbabilitySamplerTest extends TestCase {
         self::assertCount(1, $this->traces);
     }
     #[Group('sampler')]
+    public function testRuleBasedSamplerDoesNotConditionThresholdOnRandomness(): void {
+        /*
+         * "For a conditional sampling stages (e.g. rule-based samplers) to
+         * remain consistent, they must not condition the provided threshold on
+         * the randomness value or a dependent source of randomness (it can use
+         * *independent* randomness)" (specification_trace_tracestate-
+         * probability-sampling.md lines 260-263).
+         *
+         * A rule stage must therefore hand one and the same threshold to every
+         * span that matches the same rule, whatever those spans' randomness
+         * values are. The configuration routes spans by an attribute only:
+         * route=ratio goes to a probability sampler, route=always to a
+         * composable always_on. The four fixture trace IDs are chosen so the
+         * comparison is not vacuous - 0x1d4c... and 0x2345... are below the
+         * thresholds of both ratios, 0x9000... sits between the threshold of a
+         * ratio of one quarter and that of a ratio of one half, and 0xd0a8...
+         * is above both. The span routed to the always_on rule has randomness
+         * below both thresholds as well, and is sampled with threshold 0 in
+         * either run: it shows that a span the rule stage sent to the other
+         * sampler would be visibly different from one the probability sampler
+         * dropped. That the fixture values sit where they do is a sanity check
+         * on the test data, not a normative claim.
+         */
+        $emitFixtureSpans = static function (): void {
+            $tracer = Globals::tracerProvider()->getTracer('config-test');
+
+            foreach ([
+                ['rule-low', '4193e569320548f7b71d4c5a750d504c', 'ratio'],
+                ['rule-middle', '4193e569320548f7b790000000000000', 'ratio'],
+                ['rule-high', '4193e569320548f7b7d0a8f5e4d3c2b1', 'ratio'],
+                ['rule-other', '0123456789abcdef0123456789abcdef', 'always'],
+            ] as [$name, $traceId, $route]) {
+                /* A remote parent fixes the trace id of the decision. */
+                $parent = SpanContext::createFromRemoteParent(
+                    $traceId,
+                    '6e0c63258deeeff4',
+                    TraceFlags::DEFAULT,
+                );
+
+                $span = $tracer
+                    ->spanBuilder($name)
+                    ->setParent(Context::getCurrent()->withContextValue(Span::wrap($parent)))
+                    ->setAttribute('route', $route)
+                    ->startSpan();
+
+                self::emitSpanContext($span->getContext());
+                $span->end();
+            }
+        };
+
+        $ruleBasedConfig = static fn (string $ratio): string => <<<YAML
+            file_format: "1.2"
+
+            tracer_provider:
+              sampler:
+                composite/development:
+                  rule_based:
+                    rules:
+                      - attribute_values:
+                          key: route
+                          values: [ratio]
+                        sampler:
+                          probability:
+                            ratio: {$ratio}
+                      - attribute_values:
+                          key: route
+                          values: [always]
+                        sampler:
+                          always_on:
+              processors:
+                - batch:
+                    exporter:
+                      otlp_http:
+                        endpoint: \${env:OTEL_EXPORTER_OTLP_TRACES_ENDPOINT}
+            YAML;
+
+        $fixtures = [
+            '4193e569320548f7b71d4c5a750d504c' => 'rule-low',
+            '4193e569320548f7b790000000000000' => 'rule-middle',
+            '4193e569320548f7b7d0a8f5e4d3c2b1' => 'rule-high',
+            '0123456789abcdef0123456789abcdef' => 'rule-other',
+        ];
+
+        /*
+         * Maps the emitted span contexts by trace id, so that each decision
+         * can be compared with the threshold the configured rule provides.
+         */
+        $collectDecisions = static function (string $output) use ($fixtures): array {
+            $lines = array_values(array_filter(explode("\n", trim($output))));
+
+            self::assertCount(4, $lines);
+
+            $decisions = [];
+
+            foreach ($lines as $line) {
+                $context = json_decode($line, true, 512, JSON_THROW_ON_ERROR);
+                $entries = self::traceStateEntries($context['ot'] ?? null);
+
+                self::assertArrayHasKey($context['trace_id'], $fixtures);
+
+                $decisions[$fixtures[$context['trace_id']]] = [
+                    'sampled' => ($context['flags'] & TraceFlags::SAMPLED) !== 0,
+                    'th' => $entries['th'] ?? null,
+                ];
+            }
+
+            return $decisions;
+        };
+
+        /* The lower sampling probability ... */
+        $decisions = $collectDecisions($this->runOTelConfig($ruleBasedConfig('0.25'), $emitFixtureSpans));
+
+        self::assertSame(
+            [
+                'rule-low' => ['sampled' => false, 'th' => null],
+                'rule-middle' => ['sampled' => false, 'th' => null],
+                'rule-high' => ['sampled' => true, 'th' => 'c'],
+                'rule-other' => ['sampled' => true, 'th' => '0'],
+            ],
+            $decisions,
+        );
+
+        self::assertSpanNames(['rule-high', 'rule-other']);
+
+        /* ...then the higher one, with the same rule stage and the same spans. */
+        $decisions = $collectDecisions($this->runOTelConfig($ruleBasedConfig('0.5'), $emitFixtureSpans));
+
+        self::assertSame(
+            [
+                'rule-low' => ['sampled' => false, 'th' => null],
+                'rule-middle' => ['sampled' => true, 'th' => '8'],
+                'rule-high' => ['sampled' => true, 'th' => '8'],
+                'rule-other' => ['sampled' => true, 'th' => '0'],
+            ],
+            $decisions,
+        );
+
+        self::assertSpanNames(['rule-high', 'rule-other', 'rule-middle', 'rule-high', 'rule-other']);
+    }
+    #[Group('sampler')]
     public function testParentThresholdSamplerFollowsSampledRemoteParent(): void
     {
         $this->runOTelConfig(
@@ -662,8 +849,9 @@ final class ConfigProbabilitySamplerTest extends TestCase {
                 $root = $tracer->spanBuilder('pt-root')->startSpan();
                 $root->end();
 
-                /* Child of a sampled remote parent: recorded despite the
-                 * always_off root sampler. */
+                /* Child of a sampled local parent - SpanContext::create()
+                 * builds an in-process span context, not a remote one -
+                 * recorded despite the always_off root sampler. */
                 $remoteParent = SpanContext::create(
                     '4193e569320548f7b71d4c5a750d504c',
                     '6e0c63258deeeff4',
@@ -811,6 +999,106 @@ final class ConfigProbabilitySamplerTest extends TestCase {
         );
     }
     #[Group('sampler')]
+    public function testParentThresholdSamplerSampledParentWithoutThresholdOmitsThreshold(): void {
+        $output = $this->runOTelConfig(
+            <<<'YAML'
+            file_format: "1.2"
+
+            tracer_provider:
+              sampler:
+                composite/development:
+                  parent_threshold:
+                    root:
+                      probability:
+                        ratio: 0.5
+              processors:
+                - batch:
+                    exporter:
+                      otlp_http:
+                        endpoint: ${env:OTEL_EXPORTER_OTLP_TRACES_ENDPOINT}
+            YAML,
+            static function (): void {
+                /*
+                 * A sampled remote parent that carries no OpenTelemetry
+                 * TraceState at all. Its trace id's rightmost 56 bits
+                 * (0x1d4c...) are below the threshold the configured root
+                 * sampler would have used.
+                 */
+                $remoteParent = SpanContext::createFromRemoteParent(
+                    '4193e569320548f7b71d4c5a750d504c',
+                    '6e0c63258deeeff4',
+                    TraceFlags::SAMPLED,
+                );
+
+                $child = Globals::tracerProvider()
+                    ->getTracer('config-test')
+                    ->spanBuilder('pt-no-parent-th')
+                    ->setParent(Context::getCurrent()->withContextValue(Span::wrap($remoteParent)))
+                    ->startSpan();
+
+                self::emitSpanContext($child->getContext());
+                $child->end();
+            },
+        );
+
+        /*
+         * "If a sampled incoming threshold is absent, ensure there is no
+         * outgoing threshold" (specification_trace_tracestate-probability-
+         * sampling.md lines 303-304) - the specific case of the general
+         * requirement that sampling stages yielding spans with unknown
+         * sampling probability, "including parent-based samplers when they
+         * encounter a Context with no parent threshold", "must erase the
+         * OpenTelemetry threshold value in their output" (lines 265-268).
+         *
+         * The span is still sampled: ComposableParentThreshold falls back to
+         * threshold = 0 when the parent's sampled flag is set
+         * (specification_trace_sdk.md line 764), but with the parent's
+         * reliability, which is false here because the parent had no threshold
+         * (line 765). Neither that fallback threshold nor the root sampler's
+         * own th:8 may be written.
+         */
+        $context = json_decode(trim($output), true, 512, JSON_THROW_ON_ERROR);
+
+        self::assertSame('4193e569320548f7b71d4c5a750d504c', $context['trace_id']);
+        self::assertSame(TraceFlags::SAMPLED, $context['flags'] & TraceFlags::SAMPLED);
+
+        self::assertArrayNotHasKey('th', self::traceStateEntries($context['ot'] ?? null));
+
+        self::assertSpanNames(['pt-no-parent-th']);
+    }
+    #[Group('sampler')]
+    public function testParentThresholdSamplerRequiresRoot(): void {
+        /*
+         * "Required parameters: root - A delegate for sampling spans without a
+         * parent context" (specification_trace_sdk.md lines 768-770), and
+         * oc_schema.json:527-529 lists "root" in
+         * ExperimentalComposableParentThresholdSampler.required.
+         */
+        $this->runOTelConfigExpectingInitError(
+            <<<'YAML'
+            file_format: "1.2"
+
+            tracer_provider:
+              sampler:
+                composite/development:
+                  parent_threshold:
+              processors:
+                - batch:
+                    exporter:
+                      otlp_http:
+                        endpoint: ${env:OTEL_EXPORTER_OTLP_TRACES_ENDPOINT}
+            YAML,
+            static function (): void {
+                Globals::tracerProvider()->getTracer('config-test')
+                    ->spanBuilder('pt-no-root')
+                    ->startSpan()
+                    ->end();
+            },
+        );
+
+        self::assertSame([], $this->traces);
+    }
+    #[Group('sampler')]
     public function testProbabilitySamplerIgnoresInvalidExplicitRandomness(): void {
         $output = $this->runOTelConfig(
             <<<'YAML'
@@ -879,6 +1167,29 @@ final class ConfigProbabilitySamplerTest extends TestCase {
             ['invalid-rv'],
             $this->spanNames($this->traces[0]),
         );
+    }
+    /**
+     * Splits the OpenTelemetry TraceState `ot` entry into its sub-keys, so
+     * that a test can assert the presence, absence or value of one sub-key
+     * without freezing the whole entry: an SDK is free to carry its own
+     * explicit randomness value alongside a threshold.
+     *
+     * @return array<string, string>
+     */
+    private static function traceStateEntries(?string $ot): array {
+        $entries = [];
+
+        foreach (explode(';', (string) $ot) as $entry) {
+            if ($entry === '') {
+                continue;
+            }
+
+            [$key, $value] = array_pad(explode(':', $entry, 2), 2, '');
+
+            $entries[$key] = $value;
+        }
+
+        return $entries;
     }
     /**
      * Emits the given span context as a JSON line on stdout, for assertions
