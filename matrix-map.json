@@ -183,7 +183,8 @@
     "ConfigMetricReaderTest::testPeriodicMetricReader",
     "ConfigMetricReaderTest::testPeriodicReaderMaxExportBatchSizeCountsDataPointsNotMetrics",
     "ConfigMetricReaderTest::testPeriodicReaderMaxExportBatchSizeSplitsExports",
-    "EnvMetricsTest::testMetricExportIntervalEnvVarControlsCollectionFrequency"
+    "EnvMetricsTest::testMetricExportIntervalEnvVarControlsCollectionFrequency",
+    "EnvMetricsTest::testMetricExportMaxBatchSizeLimitsDataPointsPerExport"
   ],
   "Views: instrument & meter selection (incl. wildcards)": [
     "ConfigViewsTest::testViewInstrumentNameSupportsWildcardPatterns",

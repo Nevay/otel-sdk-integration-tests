@@ -390,6 +390,118 @@ final class EnvMetricsTest extends TestCase {
         self::assertGreaterThanOrEqual(2, count($this->metrics));
     }
 
+    /*
+     * OTEL_METRIC_EXPORT_MAX_BATCH_SIZE (spec: configuration/sdk-environment-
+     * variables.md, "Periodic exporting MetricReader") is the "Maximum number
+     * of metric data points in a batch that are provided to a single export",
+     * default: no limit. Run 1 records five data points without the variable
+     * and requires all five inside one export payload, which documents the
+     * "no limit" default. Run 2 repeats the identical recording with the
+     * variable set to 2 and requires that no export payload carries more than
+     * two data points while all five attribute sets are still exported. Both
+     * runs are observed from the shutdown export, so no
+     * OTEL_METRIC_EXPORT_INTERVAL is set.
+     */
+    public function testMetricExportMaxBatchSizeLimitsDataPointsPerExport(): void {
+        $metricName = 'test.batch.counter';
+
+        $record = static function (): void {
+            $counter = Globals::meterProvider()
+                ->getMeter('batch-size-test')
+                ->createCounter('test.batch.counter');
+
+            foreach (range(0, 4) as $slot) {
+                $counter->add(1, ['slot' => (string) $slot]);
+            }
+        };
+
+        // Run 1: control, no variable set.
+        $this->runOTel($record);
+
+        $controlCounts = array_map('count', $this->dataPointsPerExport($this->metrics, $metricName));
+
+        self::assertSame(
+            [5],
+            $controlCounts,
+            sprintf(
+                'Expected all five data points in a single export (the default is no limit), but the captured exports carried %s.',
+                json_encode($controlCounts, JSON_THROW_ON_ERROR),
+            ),
+        );
+
+        // Run 2: the same recording with the batch limit set.
+        $offset = count($this->metrics);
+        $this->runOTel($record, 'OTEL_METRIC_EXPORT_MAX_BATCH_SIZE=2');
+
+        $payloads = array_slice($this->metrics, $offset);
+
+        self::assertNotEmpty(
+            $payloads,
+            'Expected a metric export at shutdown with OTEL_METRIC_EXPORT_MAX_BATCH_SIZE=2.',
+        );
+
+        $groups = $this->dataPointsPerExport($payloads, $metricName);
+        $counts = array_map('count', $groups);
+
+        self::assertNotEmpty(
+            $counts,
+            'Expected the metric recorded with OTEL_METRIC_EXPORT_MAX_BATCH_SIZE=2 to be exported.',
+        );
+
+        self::assertLessThanOrEqual(
+            2,
+            max($counts),
+            sprintf(
+                'OTEL_METRIC_EXPORT_MAX_BATCH_SIZE=2 must not provide more than 2 data points to a single export, but the captured exports carried %s.',
+                json_encode($counts, JSON_THROW_ON_ERROR),
+            ),
+        );
+
+        $slots = [];
+
+        foreach ($groups as $dataPoints) {
+            foreach ($dataPoints as $dataPoint) {
+                foreach ($dataPoint['attributes'] ?? [] as $attribute) {
+                    if ($attribute['key'] === 'slot') {
+                        $slots[] = (string) $this->attributeValue($attribute['value'] ?? []);
+                    }
+                }
+            }
+        }
+
+        self::assertEqualsCanonicalizing(
+            ['0', '1', '2', '3', '4'],
+            $slots,
+            sprintf(
+                'All five recorded attribute sets must still be exported; got slots %s from %d exports carrying %s data points.',
+                json_encode($slots, JSON_THROW_ON_ERROR),
+                count($counts),
+                json_encode($counts, JSON_THROW_ON_ERROR),
+            ),
+        );
+    }
+
+    /**
+     * Data points of a metric grouped by the export payload that carried them;
+     * payloads that do not carry the metric at all are left out.
+     *
+     * @param list<string> $payloads
+     * @return list<list<array<string, mixed>>>
+     */
+    private function dataPointsPerExport(array $payloads, string $metricName): array {
+        $groups = [];
+
+        foreach ($payloads as $payload) {
+            $dataPoints = $this->dataPoints($payload, $metricName);
+
+            if ($dataPoints !== []) {
+                $groups[] = $dataPoints;
+            }
+        }
+
+        return $groups;
+    }
+
     /**
      * OTEL_METRICS_EXPORTER=console must export metrics to stdout.
      */

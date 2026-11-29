@@ -5219,12 +5219,12 @@
             "source": {
                 "type": "git",
                 "url": "https://github.com/Nevay/otel-sdk-config.git",
-                "reference": "3d60a6558859b6b5f4bfa6b85ad9e767f5a6dd24"
+                "reference": "1e52a777955dadf5fbfae50e4f12945072626afb"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/Nevay/otel-sdk-config/zipball/3d60a6558859b6b5f4bfa6b85ad9e767f5a6dd24",
-                "reference": "3d60a6558859b6b5f4bfa6b85ad9e767f5a6dd24",
+                "url": "https://api.github.com/repos/Nevay/otel-sdk-config/zipball/1e52a777955dadf5fbfae50e4f12945072626afb",
+                "reference": "1e52a777955dadf5fbfae50e4f12945072626afb",
                 "shasum": ""
             },
             "require": {
@@ -5285,8 +5285,8 @@
                 "issues": "https://github.com/Nevay/otel-sdk-config/issues",
                 "source": "https://github.com/Nevay/otel-sdk-config/tree/main"
             },
-            "time": "2026-11-25T13:02:24+00:00",
-            "published-time": "2026-11-25T13:02:46+00:00"
+            "time": "2026-11-27T05:35:21+00:00",
+            "published-time": "2026-11-27T09:11:49+00:00"
         },
         {
             "name": "tbachert/otel-sdk-core",

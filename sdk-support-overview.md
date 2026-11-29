@@ -5,18 +5,18 @@ test that verifies specification-defined behavior — against the two SDKs under
 `sdks/`. Generated from full suite runs (JUnit logs); regenerate with
 `make test-all`, which writes `.junit-<sdk>.xml` for both SDKs.
 
-- **tbachert run:** 440 tests executed, **440 passing / 0 failing** (`spec` +
+- **tbachert run:** 441 tests executed, **441 passing / 0 failing** (`spec` +
   `tbachert` groups): the whole shared `spec` group passes, as do the 4
   vendor-specific tests.
-- **official run:** 442 tests executed, **340 passing / 102 failing**
-  (`spec` + `official` groups). All 102 failures are shared spec tests: 25 in
+- **official run:** 443 tests executed, **340 passing / 103 failing**
+  (`spec` + `official` groups). All 103 failures are shared spec tests: 26 in
   environment-variable mode, 77 in configuration-file mode. As the JUnit log
-  splits them: **12 errors, 90 assertion failures**. All 12 errors are the
+  splits them: **12 errors, 91 assertion failures**. All 12 errors are the
   Prometheus exporter tests (11 configuration-file, 1 environment-variable),
   which fail before the SDK is built; every other failure is an assertion about
   exported data or emitted output.
 
-The matrix covers the 436 shared `spec` tests (162 environment-variable mode,
+The matrix covers the 437 shared `spec` tests (163 environment-variable mode,
 274 configuration-file mode per SDK); vendor-specific tests
 (`TbachertSpecificTest`, `OfficialSpecificTest`) are documented in the README
 and are not part of this overview. A test that verifies specification-defined
@@ -33,7 +33,7 @@ config-file equivalent (env-only).
 Legend: ✅ all passing · 🟨 only `async`-group tests failing (passing once the
 `async` tests are excluded) · ⚠️ partially passing · ❌ fully failing · – no tests
 for that mode. Each spec test is counted in exactly one cell; the "Upstream
-tracking" table at the bottom accounts for all 102 official failures by root
+tracking" table at the bottom accounts for all 103 official failures by root
 cause.
 
 Accounting is machine-checkable: `matrix-map.json` assigns every spec test to
@@ -255,14 +255,14 @@ Footnotes are collected below the tables.
 | Exemplar filter (always_on/off, trace_based, invalid fallback) | ✅ 4/4 | ✅ 4/4 | ⚠️ 3/4¹¹ | ⚠️ 1/4¹¹ |
 | Temporality preference (cumulative/delta/lowmemory) | ✅ 2/2 | ✅ 5/5 | 🟨 1/2⁹ ¹⁰ | 🟨 1/5⁹ ¹⁰ |
 | Default histogram aggregation (exponential buckets, spec boundaries) | ✅ 1/1 | ✅ 4/4 | ❌ 0/1¹² | ⚠️ 1/4¹² |
-| Collection interval & periodic reader (batch size) | ✅ 1/1 | ✅ 3/3 | 🟨 0/1⁹ ¹⁰ | ⚠️ 1/3¹³ |
+| Collection interval & periodic reader (batch size) | ✅ 2/2 | ✅ 3/3 | ❌ 0/2⁹ ¹⁰ ¹³ | ⚠️ 1/3¹⁴ |
 | Views: instrument & meter selection (incl. wildcards) | – | ✅ 14/14 | – | ✅ 14/14 |
 | Views: attribute key filtering (include/exclude, precedence) | – | ✅ 4/4 | – | ✅ 4/4 |
-| Views: aggregation overrides (histogram buckets, drop, sum/last-value) | – | ✅ 7/7 | – | ⚠️ 5/7¹⁴ |
+| Views: aggregation overrides (histogram buckets, drop, sum/last-value) | – | ✅ 7/7 | – | ⚠️ 5/7¹⁵ |
 | Views: metric renaming & description | – | ✅ 4/4 | – | ✅ 4/4 |
 | Views: matching behavior (no-match, multiple streams, ordering) | – | ✅ 5/5 | – | ✅ 5/5 |
-| Composable views (same-name merging, unnamed join, application order) | – | ✅ 6/6 | – | ❌ 0/6¹⁵ |
-| Cardinality limits (overflow series) | – | ✅ 10/10 | – | ⚠️ 1/10¹⁶ |
+| Composable views (same-name merging, unnamed join, application order) | – | ✅ 6/6 | – | ❌ 0/6¹⁶ |
+| Cardinality limits (overflow series) | – | ✅ 10/10 | – | ⚠️ 1/10¹⁷ |
 
 <details>
 <summary>Metric pipeline: instruments, series separation, gauge/counter semantics — 8 tests (0 env · 8 config)</summary>
@@ -317,12 +317,13 @@ Footnotes are collected below the tables.
 </details>
 
 <details>
-<summary>Collection interval & periodic reader (batch size) — 4 tests (1 env · 3 config)</summary>
+<summary>Collection interval & periodic reader (batch size) — 5 tests (2 env · 3 config)</summary>
 
 - `ConfigMetricReaderTest::testPeriodicMetricReader` — tbachert ✅ · official ✅
 - `ConfigMetricReaderTest::testPeriodicReaderMaxExportBatchSizeCountsDataPointsNotMetrics` — tbachert ✅ · official ❌
 - `ConfigMetricReaderTest::testPeriodicReaderMaxExportBatchSizeSplitsExports` — tbachert ✅ · official ❌
 - `EnvMetricsTest::testMetricExportIntervalEnvVarControlsCollectionFrequency` — tbachert ✅ · official ❌
+- `EnvMetricsTest::testMetricExportMaxBatchSizeLimitsDataPointsPerExport` — tbachert ✅ · official ❌
 
 </details>
 
@@ -425,7 +426,7 @@ Footnotes are collected below the tables.
 | Log record content: severity, non-string & nested body types | ✅ 3/3 | ✅ 1/1 | ✅ 3/3 | ✅ 1/1 |
 | Log record limits (attribute count & value length) | ✅ 3/3 | ✅ 2/2 | ✅ 3/3 | ❌ 0/2⁷ |
 | Batch & simple log record processors | ✅ 5/5 | ✅ 3/3 | ⚠️ 4/5⁸ | ✅ 3/3 |
-| Log severity threshold & trace-based filtering | – | ✅ 7/7 | – | ⚠️ 1/7¹⁷ |
+| Log severity threshold & trace-based filtering | – | ✅ 7/7 | – | ⚠️ 1/7¹⁸ |
 
 <details>
 <summary>Log record content: severity, non-string & nested body types — 4 tests (3 env · 1 config)</summary>
@@ -480,8 +481,8 @@ Footnotes are collected below the tables.
 | Behavior | tbachert env | tbachert config | official env | official config |
 |---|---|---|---|---|
 | Resource attributes & service.name | ✅ 8/8 | ✅ 6/6 | ✅ 8/8 | ✅ 6/6 |
-| Entities (`OTEL_ENTITIES`, env detector) | ✅ 7/7 | ✅ 1/1 | ❌ 0/7¹⁸ | ❌ 0/1¹⁸ |
-| Resource detectors & attribute include/exclude (config file) | – | ✅ 11/11 | – | ⚠️ 8/11¹⁹ |
+| Entities (`OTEL_ENTITIES`, env detector) | ✅ 7/7 | ✅ 1/1 | ❌ 0/7¹⁹ | ❌ 0/1¹⁹ |
+| Resource detectors & attribute include/exclude (config file) | – | ✅ 11/11 | – | ⚠️ 8/11²⁰ |
 | Unrecognized resource detector name (warn & skip) | – | ✅ 2/2 | – | ✅ 2/2 |
 
 <details>
@@ -547,12 +548,12 @@ Footnotes are collected below the tables.
 
 | Behavior | tbachert env | tbachert config | official env | official config |
 |---|---|---|---|---|
-| OTLP HTTP exporter options: protocol, headers, compression, endpoints, timeouts, size limits, retries | ✅ 26/26 | ✅ 23/23 | ⚠️ 25/26² | ⚠️ 17/23²⁰ |
+| OTLP HTTP exporter options: protocol, headers, compression, endpoints, timeouts, size limits, retries | ✅ 26/26 | ✅ 23/23 | ⚠️ 25/26² | ⚠️ 17/23²¹ |
 | OTLP gRPC exporter (all signals) | ✅ 12/12 | ✅ 4/4 | ✅ 12/12 | ✅ 4/4 |
 | OTLP file exporter (newline-delimited JSON on disk) | – | ✅ 3/3 | – | ✅ 3/3 |
 | TLS: CA trust & client certificates (all signals, both protocols) | ✅ 11/11 | ✅ 6/6 | ✅ 11/11 | ✅ 6/6 |
 | Console exporter (stdout) | ✅ 3/3 | ✅ 3/3 | ✅ 3/3 | ✅ 3/3 |
-| Prometheus exporter (pull, translation & escaping) | ✅ 1/1 | ✅ 11/11 | ❌ 0/1²¹ | ❌ 0/11²¹ |
+| Prometheus exporter (pull, translation & escaping) | ✅ 1/1 | ✅ 11/11 | ❌ 0/1²² | ❌ 0/11²² |
 
 <details>
 <summary>OTLP HTTP exporter options: protocol, headers, compression, endpoints, timeouts, size limits, retries — 49 tests (26 env · 23 config)</summary>
@@ -700,11 +701,11 @@ Footnotes are collected below the tables.
 | SDK enablement & per-signal exporter selection (`OTEL_SDK_DISABLED`, `*_EXPORTER`) | ✅ 10/10 | ✅ 1/1 | ✅ 10/10 | ✅ 1/1 |
 | Provider configurators: scope filtering (wildcards, case sensitivity, isolation) | – | ✅ 18/18 | – | ✅ 18/18 |
 | Env value parsing & leniency: empty values, invalid sampler/propagator, malformed attributes (env-only semantics) | ✅ 5/5 | – | ⚠️ 2/5² | – |
-| `OTEL_LOG_LEVEL` (self-diagnostic output) | ✅ 1/1 | ✅ 2/2 | ✅ 1/1 | ⚠️ 1/2²² |
+| `OTEL_LOG_LEVEL` (self-diagnostic output) | ✅ 1/1 | ✅ 2/2 | ✅ 1/1 | ⚠️ 1/2²³ |
 | Config file basics: no-op SDK, format versioning, missing file, independent signals | – | ✅ 4/4 | – | ✅ 4/4 |
-| Component lists in configuration mode: provider `processors`/`readers` required and non-null; a null is not a valid value for an `array`-typed property | – | ✅ 11/11 | – | ⚠️ 10/11²³ |
-| ID generation (random) | – | ✅ 1/1 | – | ❌ 0/1²⁴ |
-| Variable substitution: `${}`, defaults, escaping, type coercion | – | ✅ 9/9 | – | ⚠️ 8/9²⁰ |
+| Component lists in configuration mode: provider `processors`/`readers` required and non-null; a null is not a valid value for an `array`-typed property | – | ✅ 11/11 | – | ⚠️ 10/11²⁴ |
+| ID generation (random) | – | ✅ 1/1 | – | ❌ 0/1²⁵ |
+| Variable substitution: `${}`, defaults, escaping, type coercion | – | ✅ 9/9 | – | ⚠️ 8/9²¹ |
 | Environment variable precedence & ignore rules in config-file mode | – | ✅ 5/5 | – | ✅ 5/5 |
 | SDK self-observability disabled by default | – | ✅ 1/1 | – | ✅ 1/1 |
 
@@ -990,11 +991,14 @@ cumulative start timestamps and interval-controlled collection all become
 unobservable. Issue
 [#1884](https://github.com/open-telemetry/opentelemetry-php/issues/1884)
 ("Periodic exporting MetricReader not working", open).  
-¹⁰ **Cells marked 🟨:** every failing test in such a cell belongs to the `async`
-group, so the cell turns green when those tests are excluded
-(`--exclude-group async`). They occur in the official columns only — the tbachert
-run passes the same tests — and they are counted in the run totals like any
-other failure. Their cause is footnote ⁹.  
+¹⁰ **Timing-dependent failures and cells marked 🟨:** a cell is marked 🟨 when
+every failing test in it belongs to the `async` group; such a cell turns green
+when those tests are excluded (`--exclude-group async`). A cell that contains
+both timing-dependent failures and a genuine implementation failure carries the
+ordinary marker instead, and the caveat still applies to its `async` tests.
+These failures occur in the official columns only — the tbachert run passes the
+same tests — and they are counted in the run totals like any other failure.
+Their cause is footnote ⁹.  
 ¹¹ **Exemplars are not captured (4 tests).** The filter *values* are accepted
 since [PR #2057](https://github.com/open-telemetry/opentelemetry-php/pull/2057)
 (closed issue
@@ -1017,7 +1021,14 @@ missing exemplar capture is untracked.
 configuration package's changelog; `base2_exponential_bucket_histogram` parses, then
 falls back to the reader default, so the spec's default boundaries and scales
 are never produced. Untracked upstream.  
-¹³ **`max_export_batch_size` on a periodic reader (2 tests).** Only the metric
+¹³ **`OTEL_METRIC_EXPORT_MAX_BATCH_SIZE` is not read (1 test).** The variable is
+defined by `configuration/sdk-environment-variables.md` ("Periodic exporting
+MetricReader") as the maximum number of metric data points provided to a single
+export, default no limit, positive integers. `open-telemetry/sdk` has no entry
+for it in `Common/Configuration/Variables.php` and ignores it silently: with the
+limit set to 2, all five data points still arrive in one export. Not the
+data-model gap of footnote ¹⁴. Not reported upstream.  
+¹⁴ **`max_export_batch_size` on a periodic reader (2 tests).** Only the metric
 placement of this node is newer than the implemented model: the node is part of
 data model 1.0's batch log record and batch span processors — those tests pass
 on both SDKs — while 1.0's `meter_provider` has no `max_export_batch_size`
@@ -1025,29 +1036,29 @@ under `readers` and gains it only from data model 1.1. Both metric
 configurations are therefore rejected before the reader is built (`unrecognized
 option "max_export_batch_size/development" under "periodic"`). Counted with the
 newer-data-model row of the tracking table.  
-¹⁴ **View aggregation overrides are not honored (2 tests).** A view selecting a
+¹⁵ **View aggregation overrides are not honored (2 tests).** A view selecting a
 base2 exponential histogram does not produce the expected metric stream, and an
 aggregation incompatible with the instrument kind is not ignored. Untracked
 upstream.  
-¹⁵ **Composable views (6 tests).** `view_matching_mode/development` exists only
+¹⁶ **Composable views (6 tests).** `view_matching_mode/development` exists only
 in data model 1.2, so every configuration using composable views is rejected at
 initialization.  
-¹⁶ **Cardinality limits are not applied (9 tests).** Per the configuration
+¹⁷ **Cardinality limits are not applied (9 tests).** Per the configuration
 package's changelog,
 "Cardinality limits are not applied yet": reader and view cardinality limits
 produce no overflow series and are not enforced per instrument type. Untracked
 upstream.  
-¹⁷ **`logger_configurator` severity and trace filters are inert (6 tests).**
+¹⁸ **`logger_configurator` severity and trace filters are inert (6 tests).**
 `minimum_severity` and `trace_based` are parsed but, per the configuration
 package's changelog,
 "not applied yet": logs below the threshold and records from unsampled traces
 are exported. Untracked upstream.  
-¹⁸ **`OTEL_ENTITIES` is not implemented (8 tests).** The environment entity
+¹⁹ **`OTEL_ENTITIES` is not implemented (8 tests).** The environment entity
 detector does not read `OTEL_ENTITIES` — not for the plain form, duplicates,
 conflicting identities, malformed definitions, schema-url handling or percent
 decoding — and the configuration-file env detector reports no entities either.
 Untracked upstream.  
-¹⁹ **Resource detectors in configuration mode (3 tests).** The container detector
+²⁰ **Resource detectors in configuration mode (3 tests).** The container detector
 reports no container id (`Resource attribute "container.id" was not found.`);
 the service detector does read `service.name` from `OTEL_SERVICE_NAME` — that
 assertion passed — and what is missing is the instance id it also specifies
@@ -1055,7 +1066,7 @@ assertion passed — and what is missing is the instance id it also specifies
 `schema_url` conflicting with detected resources is not dropped
 (`Failed asserting that two arrays are identical.`, with the conflicting
 `https://example.com/schemas/custom-1.0` still present). Untracked upstream.  
-²⁰ **OTLP request/response size limits (7 tests).** `max_request_size` and
+²¹ **OTLP request/response size limits (7 tests).** `max_request_size` and
 `max_response_size` on exporter configuration nodes exist only in data model
 1.2, so the six configurations (traces, logs, metrics) are rejected
 (`unrecognized option "max_request_size" under "otlp_http". available options
@@ -1099,14 +1110,14 @@ asserts configurability, so this is a difference between the two SDKs measured
 against a `SHOULD`, not a spec violation the suite demonstrates. It is the same
 absent 1.2 node the seven failures above measure, so it adds no row of its own
 to the tracking table.  
-²¹ **Prometheus exporter is not available (12 tests).** In configuration mode
+²² **Prometheus exporter is not available (12 tests).** In configuration mode
 the pull-type meter reader itself has no provider: `Component
 "OpenTelemetry\SDK\Metrics\MetricReaderInterface" uses unknown provider "pull",
 available providers are "periodic"` (11 tests). In environment mode the exporter
 selection fails with "Metric exporter factory not registered for protocol:
 prometheus" (1 test). A pull exporter additionally needs an async runtime to
 serve the reader. Not reported upstream (by decision).  
-²² **`OTEL_LOG_LEVEL` diagnostics in configuration mode (1 test).** Only one of
+²³ **`OTEL_LOG_LEVEL` diagnostics in configuration mode (1 test).** Only one of
 the two tests in this row fails, and neither failure is caused by the
 `file_format "1.2" is newer than 1.0` notice. What the run shows is that a
 configured `log_level` re-levels only the diagnostics the configuration path
@@ -1130,7 +1141,7 @@ inject a logger into the SDK components instead of routing them through the
 static internal logger, which is the same split between the two paths this test
 measures. [PR #2145](https://github.com/open-telemetry/opentelemetry-php/pull/2145)
 is open against the metrics part of that request and is not merged.  
-²³ **An explicit `meter_provider.views: null` is accepted by official; the
+²⁴ **An explicit `meter_provider.views: null` is accepted by official; the
 suite asserts rejection (1 test).** Two readings of the configuration model
 exist for a present-but-null `views` and the suite pins the strict one, so this
 cell measures a data-model interpretation rather than a confirmed implementation
@@ -1194,7 +1205,7 @@ non-required `array`-typed node must be rejected, or may fall back to its
 it is worth raising upstream as a question rather than as a bug report against
 either SDK, and it is listed in the tracking table as such. The ten other tests
 of the row pass on both SDKs.  
-²⁴ **`id_generator` (1 test).** The node is not 1.2-only: it is absent from data
+²⁵ **`id_generator` (1 test).** The node is not 1.2-only: it is absent from data
 model 1.0's `tracer_provider` and appears there from 1.1. The configuration is
 therefore rejected before the SDK is built (`unrecognized option
 "id_generator" under "open_telemetry.tracer_provider"`). Counted with the
@@ -1202,10 +1213,10 @@ newer-data-model row of the tracking table.
 
 ## Upstream tracking (official SDK failures, by root cause)
 
-### `open-telemetry/sdk` — 102 failing spec tests
+### `open-telemetry/sdk` — 103 failing spec tests
 
 Grouped by the defect they measure. Of these, 12 are
-errors raised before the SDK was built (all Prometheus) and 90 are assertion
+errors raised before the SDK was built (all Prometheus) and 91 are assertion
 failures.
 
 | Failing group | Tests | Tracking |
@@ -1213,21 +1224,22 @@ failures.
 | Periodic `MetricReader` never repeats a collection: interval ignored, delta temporality and cumulative start timestamps unobservable, multi-collection pipeline behavior unobservable (12 `async`-group tests) | 12 | [#1884](https://github.com/open-telemetry/opentelemetry-php/issues/1884) (open) |
 | Prometheus exporter: no provider for the `pull` meter-reader type (11 configuration tests), no env exporter factory for `prometheus` (1 env test) | 12 | not reported upstream (by decision) |
 | Invalid environment values are not tolerated: an unrecognized sampler and an unrecognized protocol identifier abort initialization (2 tests), as do unparseable numeric values — an invalid `OTEL_TRACES_SAMPLER_ARG` in two settings and `OTEL_ATTRIBUTE_COUNT_LIMIT` (3 tests); a malformed entry in `OTEL_RESOURCE_ATTRIBUTES` discards the valid entries in the same list (1 test) | 6 | unrecognized enum values: [#2137](https://github.com/open-telemetry/opentelemetry-php/issues/2137) (open, no fix in progress); unparseable numeric values: [#2136](https://github.com/open-telemetry/opentelemetry-php/issues/2136) (open), with [PR #2144](https://github.com/open-telemetry/opentelemetry-php/pull/2144) open against it; the `OTEL_RESOURCE_ATTRIBUTES` list handling untracked |
-| Configuration nodes absent from the implemented data model 1.0 are rejected by its schema — 1.2-only: `view_matching_mode/development` (6), `max_request_size`/`max_response_size` (7), `attribute_value_depth_limit` (3), `always_record` (1); where the 1.0 schema has no such node and data model 1.1 introduces it: `max_export_batch_size` under a periodic metric reader (2), `id_generator` (1), `event_to_span_event_bridge/development` (1). Only the metric placement of `max_export_batch_size` is newer: it is a 1.0 node of the batch log record and batch span processors, and those tests pass on both SDKs | 21 | newer data model targeted by [PR #2050](https://github.com/open-telemetry/opentelemetry-php/pull/2050) (draft, partially superseded by the merged [PR #2068](https://github.com/open-telemetry/opentelemetry-php/pull/2068)); the individual nodes untracked (including `max_response_size`; see footnote ²⁰ for what its configurability difference does and does not amount to) |
+| Configuration nodes absent from the implemented data model 1.0 are rejected by its schema — 1.2-only: `view_matching_mode/development` (6), `max_request_size`/`max_response_size` (7), `attribute_value_depth_limit` (3), `always_record` (1); where the 1.0 schema has no such node and data model 1.1 introduces it: `max_export_batch_size` under a periodic metric reader (2), `id_generator` (1), `event_to_span_event_bridge/development` (1). Only the metric placement of `max_export_batch_size` is newer: it is a 1.0 node of the batch log record and batch span processors, and those tests pass on both SDKs | 21 | newer data model targeted by [PR #2050](https://github.com/open-telemetry/opentelemetry-php/pull/2050) (draft, partially superseded by the merged [PR #2068](https://github.com/open-telemetry/opentelemetry-php/pull/2068)); the individual nodes untracked (including `max_response_size`; see footnote ²¹ for what its configurability difference does and does not amount to) |
 | Cardinality limits parsed but not applied: no overflow series, no per-instrument-type limits | 9 | untracked |
 | `jaeger_remote` sampler not implemented (5 env, 3 configuration) | 8 | untracked |
 | `OTEL_ENTITIES` env detector not implemented (7 env, 1 configuration) | 8 | untracked |
 | `logger_configurator` `minimum_severity` and `trace_based` parsed but not applied | 6 | untracked |
 | Exemplars not captured; an invalid filter value falls back to no exemplars instead of `trace_based` | 4 | values fixed by the merged [PR #2057](https://github.com/open-telemetry/opentelemetry-php/pull/2057); the invalid `OTEL_METRICS_EXEMPLAR_FILTER` value not falling back to the default is reported as [#2137](https://github.com/open-telemetry/opentelemetry-php/issues/2137) (open); capturing exemplars is untracked |
 | Default histogram aggregation not applied (env var ignored, `default_histogram_aggregation` inert, base2 defaults not produced) | 4 | untracked |
+| `OTEL_METRIC_EXPORT_MAX_BATCH_SIZE` is not read at all: no entry for the variable, so the periodic metric reader exports every data point of a collection in one request (1 environment test, footnote ¹³) | 1 | not reported upstream |
 | `ProbabilitySampler` emits no TraceID-randomness compatibility warning when the Trace random flag is unset, although the `TraceIdRatioBased`-as-child warning is emitted (1 configuration test, footnote ⁴) | 1 | untracked |
 | Resource detectors in configuration mode: container detector, `service.instance.id` from the service detector, conflicting `schema_url` | 3 | untracked |
 | View aggregation overrides ignored (base2 histogram from a view, incompatible aggregation not dropped) | 2 | untracked |
 | Batch span / batch log record processors flush synchronously, so a full queue and its drop cannot be observed | 2 | untracked |
 | `OTEL_LOG_LEVEL` in configuration mode: the configured level applies to component-creation diagnostics only, so an SDK-internal span-limit diagnostic survives `log_level: error` | 1 | [#2132](https://github.com/open-telemetry/opentelemetry-php/issues/2132) (open) for the static internal logger; [PR #2145](https://github.com/open-telemetry/opentelemetry-php/pull/2145) open against the metrics part of it |
 | Accepted but unenforced limits: log record attribute count/length limits, and the default attribute value-depth limit (whose asserted value, 64, is itself specified only in data model 1.2) | 2 | untracked |
-| An explicit `meter_provider.views: null` is accepted where the suite asserts rejection; the suite pins the strict reading of the model's nullability encoding (1 configuration test, footnote ²³) | 1 | no confirmed defect; to be raised upstream as a question about `null` on a non-required `array`-typed node, not reported upstream |
-| **Total** | **102** | |
+| An explicit `meter_provider.views: null` is accepted where the suite asserts rejection; the suite pins the strict reading of the model's nullability encoding (1 configuration test, footnote ²⁴) | 1 | no confirmed defect; to be raised upstream as a question about `null` on a non-required `array`-typed node, not reported upstream |
+| **Total** | **103** | |
 
 Caveats:
 
@@ -1241,7 +1253,7 @@ Caveats:
   rows of the matrix (metric pipeline, temporality, collection interval). Each
   test is counted in exactly one cell.
 - 1 failure measures a *reading* of the configuration model rather than a defect
-  (footnote ²³): a present-but-null `views` has support in both the type-union
+  (footnote ²⁴): a present-but-null `views` has support in both the type-union
   encoding and the `defaultBehavior` MUST, so that row is listed as an open
   question about the data model and not as a gap attributed to either SDK.
 - 🟨 cells are counted as failing in the run totals. They occur in the official
@@ -1253,7 +1265,7 @@ Caveats:
   counts and env/config-file membership, not the marker.
 - The `file_format "1.2" is newer than 1.0` notice is emitted by every
   configuration-file run. It is not the cause of the `OTEL_LOG_LEVEL` failure
-  (footnote ²²): at `log_level: error` that notice is suppressed. It appears
+  (footnote ²³): at `log_level: error` that notice is suppressed. It appears
   inside one captured failure message only as the *only* diagnostic in it, i.e.
   as evidence that no other warning was emitted. It is also the baseline the
   sampler-warning tests cancel with a same-configuration control (footnote ⁴),
