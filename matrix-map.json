@@ -4,8 +4,13 @@
     "ConfigPropagatorTest::testConfigFileCompositeListConfiguresPropagators",
     "ConfigPropagatorTest::testConfigFilePropagatorB3CompositeInjectsSingleHeader",
     "ConfigPropagatorTest::testConfigFilePropagatorB3MultiCompositeInjectsHeaders",
+    "ConfigPropagatorTest::testConfigFilePropagatorFieldsListExactlyTheHeadersTheyInject",
     "ConfigPropagatorTest::testConfigFilePropagatorsAreUsedForInjection",
     "ConfigPropagatorTest::testConfigFilePropagatorsConfigureTraceContextAndBaggage",
+    "ConfigPropagatorTest::testConfigFileTraceContextPropagatorIgnoresInvalidTraceParent",
+    "ConfigPropagatorTest::testConfigFileTraceContextPropagatorMatchesTraceParentKeyCaseInsensitively",
+    "ConfigPropagatorTest::testConfigFileTraceContextPropagatorParsesHigherTraceParentVersionBestEffort",
+    "ConfigPropagatorTest::testConfigFileTraceContextPropagatorPropagatesTraceStateUnchanged",
     "ConfigPropagatorTest::testConfigFileWithoutPropagatorInjectsNothing",
     "EnvPropagatorTest::testB3MultiPropagatorExtractsParentContext",
     "EnvPropagatorTest::testB3MultiPropagatorInjectsHeaders",
@@ -19,11 +24,16 @@
     "EnvPropagatorTest::testEmptyPropagatorsEnvironmentVariableFallsBackToDefaults",
     "EnvPropagatorTest::testMultiplePropagators",
     "EnvPropagatorTest::testNonePropagator",
+    "EnvPropagatorTest::testPropagatorFieldsListExactlyTheHeadersItInjects",
     "EnvPropagatorTest::testPropagatorsEnvironmentVariableAreUsedForInjection",
     "EnvPropagatorTest::testPropagatorsEnvironmentVariableCanConfigureOnlyTraceContextPropagator",
     "EnvPropagatorTest::testPropagatorsEnvironmentVariableConfiguresTraceContextAndBaggage",
     "EnvPropagatorTest::testPropagatorsEnvironmentVariableIsCaseInsensitive",
-    "EnvPropagatorTest::testTraceContextPropagator"
+    "EnvPropagatorTest::testTraceContextPropagator",
+    "EnvPropagatorTest::testTraceContextPropagatorIgnoresInvalidTraceParent",
+    "EnvPropagatorTest::testTraceContextPropagatorMatchesTraceParentKeyCaseInsensitively",
+    "EnvPropagatorTest::testTraceContextPropagatorParsesHigherTraceParentVersionBestEffort",
+    "EnvPropagatorTest::testTraceContextPropagatorPropagatesTraceStateUnchanged"
   ],
   "Cross-signal correlation: logs & metrics carry the active span context": [
     "ConfigLogRecordTest::testLogRecordWithEventNameIsBridgedToSpanEvent",
@@ -117,11 +127,17 @@
     "ConfigLimitsTest::testAttributeValueDepthLimitTruncatesNestedValues",
     "ConfigLimitsTest::testDefaultAttributeCountLimitIs128",
     "ConfigLimitsTest::testDefaultAttributeValueDepthLimitIs64",
+    "ConfigLimitsTest::testDroppedCountsAreReportedToExporters",
     "ConfigLimitsTest::testGeneralAttributeLimits",
+    "ConfigLimitsTest::testSpanLimitDiscardDiagnosticIsPrintedAtMostOncePerSpan",
     "ConfigLimitsTest::testSpanLimits",
     "ConfigLimitsTest::testTracerProviderAttributeValueDepthLimitTruncatesNestedValues",
     "EnvSpanLimitsTest::testAttributeCountLimit",
     "EnvSpanLimitsTest::testAttributeValueLengthLimit",
+    "EnvSpanLimitsTest::testDefaultEventAttributeCountLimitIs128",
+    "EnvSpanLimitsTest::testDefaultEventCountLimitIs128",
+    "EnvSpanLimitsTest::testDefaultLinkAttributeCountLimitIs128",
+    "EnvSpanLimitsTest::testDefaultLinkCountLimitIs128",
     "EnvSpanLimitsTest::testEventAttributeCountLimit",
     "EnvSpanLimitsTest::testLinkAttributeCountLimit",
     "EnvSpanLimitsTest::testSpanAttributeCountLimit",
@@ -133,6 +149,9 @@
     "EnvSpanLimitsTest::testZeroLinkCountLimitDropsAllLinks"
   ],
   "Batch & simple span processors": [
+    "ConfigBasicTest::testDefaultMaxExportBatchSizeTriggersExport",
+    "ConfigBasicTest::testForceFlushExportsQueuedSpansBeforeShutdown",
+    "ConfigBasicTest::testShutdownExportsQueuedSpans",
     "ConfigBatchSpanProcessorTest::testBatchSpanProcessorExportTimeoutIsAccepted",
     "ConfigBatchSpanProcessorTest::testBatchSpanProcessorMaxExportBatchSize",
     "ConfigBatchSpanProcessorTest::testBatchSpanProcessorScheduleDelay",
@@ -144,7 +163,9 @@
     "EnvBatchSpanProcessorTest::testBspMaxQueueSize",
     "EnvBatchSpanProcessorTest::testBspScheduleDelayDoesNotLoseSpansAfterFlush"
   ],
-  "Span details: status, events, kinds, links, attribute value types": [
+  "Span details: status, events, kinds, links, attribute value types, instrumentation scope, trace state": [
+    "ConfigBasicTest::testChildSpanInheritsParentTraceState",
+    "ConfigBasicTest::testInstrumentationScopeIdentityIsExported",
     "ConfigBasicTest::testSpansExportedWithStatusEventsKindsAndLinks",
     "EnvSpanDetailsTest::testSpanAttributesPreserveValueTypes",
     "EnvSpanDetailsTest::testSpanEventsAreExportedWithAttributes",
@@ -153,6 +174,7 @@
     "EnvSpanDetailsTest::testSpanStatusIsExported"
   ],
   "Metric pipeline: instruments, series separation, gauge/counter semantics": [
+    "ConfigMetricPipelineTest::testCrossCollectionPersistenceDiffersBetweenSynchronousAndAsynchronousPoints",
     "ConfigMetricPipelineTest::testMetricsGaugeExportsLastValuePerCollection",
     "ConfigMetricPipelineTest::testMetricsPipelineExportsHistogramAggregationAcrossCollections",
     "ConfigMetricPipelineTest::testMetricsPipelineExportsMultipleInstrumentsAcrossMultipleCollectionCycles",
@@ -173,6 +195,7 @@
     "EnvMetricsTest::testMetricsExemplarFilterTraceBasedOnlyCapturesInSampledSpans"
   ],
   "Temporality preference (cumulative/delta/lowmemory)": [
+    "ConfigMetricReaderTest::testAsyncCounterUnderDeltaTemporalityExportsChainedDeltas",
     "ConfigMetricReaderTest::testMetricsCumulativeTemporalityPreservesStartTimestamp",
     "ConfigMetricReaderTest::testMetricsExporterUsesCumulativeTemporality",
     "ConfigMetricReaderTest::testMetricsExporterUsesDeltaTemporality",
@@ -189,6 +212,7 @@
     "EnvMetricsTest::testDefaultHistogramAggregationEnvVarUsesExponentialBuckets"
   ],
   "Collection interval & periodic reader (batch size)": [
+    "ConfigMetricReaderTest::testMeterProviderForceFlushExportsThroughRegisteredReaders",
     "ConfigMetricReaderTest::testPeriodicMetricReader",
     "ConfigMetricReaderTest::testPeriodicReaderMaxExportBatchSizeCountsDataPointsNotMetrics",
     "ConfigMetricReaderTest::testPeriodicReaderMaxExportBatchSizeSplitsExports",
@@ -218,6 +242,7 @@
     "ConfigViewsTest::testViewFiltersAttributeKeys"
   ],
   "Views: aggregation overrides (histogram buckets, drop, sum/last-value)": [
+    "ConfigMetricPipelineTest::testAdvisoryExplicitBucketBoundariesAreUsedUnlessAViewSpecifiesTheAggregation",
     "ConfigViewsTest::testViewAggregationPreservesInstrumentAttributes",
     "ConfigViewsTest::testViewCanDropAnInstrument",
     "ConfigViewsTest::testViewExplicitDefaultAggregationUsesInstrumentKind",
@@ -259,11 +284,13 @@
     "ConfigViewsTest::testViewAggregationCardinalityLimitUsesOverflowSeries",
     "ConfigViewsTest::testViewAttributeFilteringOccursBeforeCardinalityLimit"
   ],
-  "Log record content: severity, non-string & nested body types": [
+  "Log record content: severity, non-string & nested body types, exception attributes, observed timestamp": [
+    "ConfigLogRecordTest::testLogRecordExceptionAttributesAreExportedAndUserSuppliedValuesWin",
     "ConfigLogRecordTest::testLogRecordsExportedWithSeverityAndTypedBodies",
     "EnvLogRecordTest::testLogBodySupportsNestedMaps",
     "EnvLogRecordTest::testLogBodySupportsNonStringTypes",
-    "EnvLogRecordTest::testLogSeverityNumberAndTextAreExported"
+    "EnvLogRecordTest::testLogSeverityNumberAndTextAreExported",
+    "EnvLogRecordTest::testObservedTimestampIsSetByTheSdkWhenUnspecified"
   ],
   "Log record limits (attribute count & value length)": [
     "ConfigLogRecordTest::testLogRecordAttributeValueDepthLimit",
@@ -275,7 +302,9 @@
   "Batch & simple log record processors": [
     "ConfigLogRecordTest::testBatchLogRecordProcessorMaxExportBatchSize",
     "ConfigLogRecordTest::testBatchLogRecordProcessorScheduleDelay",
+    "ConfigLogRecordTest::testLoggerProviderForceFlushExportsFromEveryRegisteredProcessor",
     "ConfigLogRecordTest::testSimpleLogRecordProcessorExportsOnEmit",
+    "EnvLogRecordTest::testBlrpDefaultMaxExportBatchSizeExportsAFullBatchBeforeShutdown",
     "EnvLogRecordTest::testBlrpDropsLogRecordsWhenQueueIsFull",
     "EnvLogRecordTest::testBlrpExportTimeout",
     "EnvLogRecordTest::testBlrpMaxExportBatchSize",
@@ -294,9 +323,11 @@
   "Resource attributes & service.name": [
     "ConfigResourceTest::testExplicitResourceAttributesOverrideAttributesList",
     "ConfigResourceTest::testResourceAttributes",
+    "ConfigResourceTest::testResourceAttributesAreExemptFromAttributeValueLengthLimit",
     "ConfigResourceTest::testResourceAttributesList",
     "ConfigResourceTest::testResourceAttributesSupportArrayValues",
     "ConfigResourceTest::testResourceAttributesSupportNonStringValues",
+    "ConfigResourceTest::testResourceAttributesWithDuplicateKeyAreExportedOnce",
     "ConfigResourceTest::testServiceNameFallsBackToSpecDefaultWhenUnset",
     "EnvResourceTest::testDefaultResourceAttributesIdentifySdkAndComposerPackage",
     "EnvResourceTest::testEmptyServiceNameEnvironmentVariableFallsBackToDefault",
@@ -318,10 +349,12 @@
     "EnvResourceTest::testEntityWithoutSchemaUrlIsExported"
   ],
   "Resource detectors & attribute include/exclude (config file)": [
+    "ConfigResourceTest::testConfiguredResourceAttributesOverrideDetectorAttributes",
     "ConfigResourceTest::testContainerDetectorReportsContainerId",
     "ConfigResourceTest::testHostDetectorPopulatesHostAndOsAttributes",
     "ConfigResourceTest::testMultipleResourceDetectorsAreCombined",
     "ConfigResourceTest::testProcessDetectorReportsProcessAttributes",
+    "ConfigResourceTest::testResourceAttributeMergePicksUpdatingValueEvenWhenEmpty",
     "ConfigResourceTest::testResourceDetectionIsDisabledWithoutDetectionNode",
     "ConfigResourceTest::testResourceDetectorExcludesSelectedAttributes",
     "ConfigResourceTest::testResourceDetectorExclusionTakesPrecedenceOverInclusion",
@@ -368,11 +401,13 @@
     "OtlpExporterTest::testLogsOtlpTimeoutEnvVarDropsExportWhenCollectorIsSlow",
     "OtlpExporterTest::testMetricExportTimeoutEnvVarDropsExportWhenCollectorIsSlow",
     "OtlpExporterTest::testMetricsOtlpTimeoutEnvVarDropsExportWhenCollectorIsSlow",
+    "OtlpExporterTest::testOtlpEndpointWithTrailingSlashAppendsSignalPath",
     "OtlpExporterTest::testOtlpHttpAcceptsResponseWithinSizeLimitAfterDecompression",
     "OtlpExporterTest::testOtlpHttpDiscardsResponseExceedingSizeLimitAfterDecompression",
     "OtlpExporterTest::testOtlpHttpHonorsThrottlingResponse",
     "OtlpExporterTest::testOtlpHttpProtobufProtocolExportsAllSignals",
     "OtlpExporterTest::testOtlpHttpRetriesRetryableStatusCodes",
+    "OtlpExporterTest::testOtlpJsonEncodesIdsAsHexEnumsAsIntegersAndInt64AsStrings",
     "OtlpExporterTest::testOtlpProtocolEnvironmentVariableIsCaseInsensitive",
     "OtlpExporterTest::testOtlpUserAgentHeaderIdentifiesExporterLanguageAndVersion",
     "OtlpExporterTest::testPerSignalEndpointWithoutPathSendsToRoot",
@@ -381,6 +416,7 @@
     "OtlpExporterTest::testPerSignalOtlpHeadersApplyToLogs",
     "OtlpExporterTest::testPerSignalOtlpHeadersApplyToMetrics",
     "OtlpExporterTest::testPerSignalOtlpHeadersReplaceGenericHeaders",
+    "OtlpExporterTest::testPerSignalOtlpProtocolOverridesGenericProtocol",
     "OtlpExporterTest::testSignalSpecificOtlpEndpointTakesPrecedenceOverGeneric",
     "OtlpExporterTest::testTracesOtlpTimeoutEnvVarDropsExportWhenCollectorIsSlow",
     "OtlpExporterTest::testUnrecognizedProtocolFallsBackToDefault"
@@ -391,6 +427,7 @@
     "GrpcTest::testConfigFileGrpcExporterExportsSpans",
     "GrpcTest::testConfigFileInsecureGrpcExporter",
     "GrpcTest::testEnvGrpcGzipCompressionIsApplied",
+    "GrpcTest::testEnvGrpcHttpsSchemeTakesPrecedenceOverInsecureEnvVar",
     "GrpcTest::testEnvGrpcInsecureEnvVarDialsPlaintext",
     "GrpcTest::testEnvGrpcProtocolExportsSpans",
     "GrpcTest::testEnvGrpcProtocolSendsConfiguredHeadersAsMetadata",
@@ -404,6 +441,7 @@
     "GrpcTest::testPerSignalGrpcInsecureOverridesGeneric"
   ],
   "OTLP file exporter (newline-delimited JSON on disk)": [
+    "ConfigBasicTest::testOtlpFileExporterDefaultsToStdout",
     "ConfigBasicTest::testOtlpFileExporterWritesNewlineDelimitedJson",
     "ConfigLogRecordTest::testOtlpFileExporterWritesLogsToNewlineDelimitedJson",
     "ConfigMetricReaderTest::testOtlpFileMetricExporterWritesNewlineDelimitedJson"
@@ -518,14 +556,19 @@
   ],
   "Variable substitution: `${}`, defaults, escaping, type coercion": [
     "ConfigSubstitutionTest::testDefaultValueIsUsedOnlyWhenVariableIsUnset",
+    "ConfigSubstitutionTest::testDefaultValueIsUsedWhenVariableIsEmpty",
     "ConfigSubstitutionTest::testDoubleDollarEscapesSubstitution",
     "ConfigSubstitutionTest::testEnvironmentValueCannotInjectYamlStructure",
+    "ConfigSubstitutionTest::testEscapedSubstitutionReferencesResolveToTheSpecTableOutputs",
     "ConfigSubstitutionTest::testInvalidSubstitutionFailsInitialization",
+    "ConfigSubstitutionTest::testInvalidSubstitutionYieldsNoPartialResults",
     "ConfigSubstitutionTest::testMultipleReferencesInOneString",
     "ConfigSubstitutionTest::testPlainAndEnvPrefixedReferencesResolveToTheSameValue",
     "ConfigSubstitutionTest::testSubstitutedBooleanIsCoercedForTypedNode",
     "ConfigSubstitutionTest::testSubstitutedHexIntegerIsCoercedForTypedNode",
-    "ConfigSubstitutionTest::testSubstitutionIsNotRecursive"
+    "ConfigSubstitutionTest::testSubstitutionIsNotAppliedToMappingKeys",
+    "ConfigSubstitutionTest::testSubstitutionIsNotRecursive",
+    "ConfigSubstitutionTest::testUndefinedVariableResolvesToEmptyValueAndNodeFallsBackToDefault"
   ],
   "Environment variable precedence & ignore rules in config-file mode": [
     "ConfigBasicTest::testConfigFileModeIgnoresOtherEnvironmentVariables",

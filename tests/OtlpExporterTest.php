@@ -1,10 +1,21 @@
 <?php declare(strict_types=1);
 namespace Nevay\OTelTest;
 
+use Amp\Http\HttpStatus;
+use Amp\Http\Server\DefaultErrorHandler;
+use Amp\Http\Server\Request;
+use Amp\Http\Server\RequestHandler\ClosureRequestHandler;
+use Amp\Http\Server\Response;
+use Amp\Http\Server\SocketHttpServer;
+use Amp\Socket\InternetAddress;
 use OpenTelemetry\API\Globals;
 use OpenTelemetry\API\Logs\LogRecord;
+use OpenTelemetry\API\Trace\SpanKind;
+use OpenTelemetry\API\Trace\StatusCode;
+use Opentelemetry\Proto\Collector\Trace\V1\ExportTraceServiceRequest;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
+use Psr\Log\NullLogger;
 
 #[Group('spec')]
 #[Group('env')]
@@ -149,6 +160,93 @@ final class OtlpExporterTest extends TestCase {
             $this->path($this->logs[0], '$.resourceLogs[*].scopeLogs[*].logRecords[*].body.stringValue'),
         );
     }
+    public function testPerSignalOtlpProtocolOverridesGenericProtocol(): void {
+        /*
+         * "Each configuration option MUST be overridable by a signal specific
+         * option" and "If a signal-specific variable is defined … then its
+         * value MUST be used" (protocol/exporter.md). The generic variable
+         * selects http/json for metrics and logs, while the per-signal
+         * traces variable switches only the trace export to http/protobuf.
+         *
+         * The raw capture server records the Content-Type of every request as
+         * it arrives on the wire, so the two encodings can be told apart.
+         */
+        $baseUrl = $this->startRawCaptureServer();
+
+        try {
+            $this->runOTel(
+                static function (): void {
+                    Globals::tracerProvider()
+                        ->getTracer('test')
+                        ->spanBuilder('mixed-protocol.span')
+                        ->startSpan()
+                        ->end();
+
+                    Globals::meterProvider()
+                        ->getMeter('test')
+                        ->createCounter('mixed-protocol.counter')
+                        ->add(7);
+
+                    Globals::loggerProvider()
+                        ->getLogger('test')
+                        ->logRecordBuilder()
+                        ->setBody('mixed-protocol-log')
+                        ->emit();
+                },
+                'OTEL_EXPORTER_OTLP_PROTOCOL=http/json',
+                'OTEL_EXPORTER_OTLP_TRACES_PROTOCOL=http/protobuf',
+                'OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=' . $baseUrl . '/v1/traces',
+                'OTEL_EXPORTER_OTLP_METRICS_ENDPOINT=' . $baseUrl . '/v1/metrics',
+                'OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=' . $baseUrl . '/v1/logs',
+            );
+
+            self::assertCount(3, $this->rawRequests);
+
+            $requests = [];
+            foreach ($this->rawRequests as $request) {
+                $requests[$request['target']] = $request;
+            }
+
+            self::assertSame(
+                ['application/x-protobuf'],
+                array_change_key_case($requests['/v1/traces']['headers'])['content-type'],
+            );
+            self::assertSame(
+                ['application/json'],
+                array_change_key_case($requests['/v1/metrics']['headers'])['content-type'],
+            );
+            self::assertSame(
+                ['application/json'],
+                array_change_key_case($requests['/v1/logs']['headers'])['content-type'],
+            );
+
+            /*
+             * The declared encoding is the encoding on the wire: the trace
+             * body parses as a binary ExportTraceServiceRequest, while the
+             * metric and log bodies are JSON documents.
+             */
+            $traceRequest = new ExportTraceServiceRequest();
+            $traceRequest->mergeFromString($requests['/v1/traces']['body']);
+            self::assertSame(
+                ['mixed-protocol.span'],
+                $this->path($traceRequest->serializeToJsonString(), '$.resourceSpans[*].scopeSpans[*].spans[*].name'),
+            );
+
+            self::assertSame(
+                ['7'],
+                $this->path(
+                    $requests['/v1/metrics']['body'],
+                    '$.resourceMetrics[*].scopeMetrics[*].metrics[?(@.name == "mixed-protocol.counter")].sum.dataPoints[*].asInt',
+                ),
+            );
+            self::assertSame(
+                ['mixed-protocol-log'],
+                $this->path($requests['/v1/logs']['body'], '$.resourceLogs[*].scopeLogs[*].logRecords[*].body.stringValue'),
+            );
+        } finally {
+            $this->stopRawCaptureServers();
+        }
+    }
     public function testOtlpProtocolEnvironmentVariableIsCaseInsensitive(): void {
         /*
          * Enum environment variables SHOULD be interpreted in a
@@ -197,6 +295,93 @@ final class OtlpExporterTest extends TestCase {
         self::assertCount(1, $span);
         self::assertSame(16, strlen(base64_decode($span[0]['traceId'])));
         self::assertSame(8, strlen(base64_decode($span[0]['spanId'])));
+    }
+    /*
+     * =========================================================================
+     * OTLP/JSON wire encoding
+     * =========================================================================
+     */
+    #[Group('traces')]
+    public function testOtlpJsonEncodesIdsAsHexEnumsAsIntegersAndInt64AsStrings(): void {
+        /*
+         * opentelemetry-proto/docs/specification.md, "JSON Protobuf
+         * Encoding": the traceId and spanId byte arrays "are represented as
+         * case-insensitive hex-encoded strings … they are not base64-encoded",
+         * "Values of enum fields MUST be encoded as integer values … the enum
+         * name strings MUST NOT be used", "The keys of JSON objects are field
+         * names converted to lowerCamelCase. Original field names are not
+         * valid to use as keys", and 64-bit integers "are encoded as decimal
+         * strings".
+         *
+         * The span deliberately carries a non-default kind and status: proto3
+         * JSON omits default-valued fields, so a plain internal span would
+         * contain neither a "kind" nor a "status" key to check.
+         */
+        $baseUrl = $this->startRawCaptureServer();
+
+        try {
+            $this->runOTel(
+                static function (): void {
+                    $span = Globals::tracerProvider()
+                        ->getTracer('test')
+                        ->spanBuilder('json-wire.span')
+                        ->setSpanKind(SpanKind::KIND_SERVER)
+                        ->startSpan();
+
+                    $span->setStatus(StatusCode::STATUS_ERROR, 'json wire probe');
+                    $span->end();
+                },
+                'OTEL_EXPORTER_OTLP_PROTOCOL=http/json',
+                'OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=' . $baseUrl . '/v1/traces',
+            );
+
+            self::assertCount(1, $this->rawRequests);
+            $request = $this->rawRequests[0];
+
+            self::assertSame(
+                ['application/json'],
+                array_change_key_case($request['headers'])['content-type'],
+            );
+
+            $document = json_decode($request['body'], true, 512, JSON_THROW_ON_ERROR);
+            $spans = $this->path($request['body'], '$.resourceSpans[*].scopeSpans[*].spans[*]');
+
+            self::assertCount(1, $spans);
+            $span = $spans[0];
+
+            /*
+             * Hex, not base64: base64 of the 16/8 raw id bytes is 24/12
+             * characters long and carries the alphabet ('+', '/', '=') that a
+             * hex string never contains.
+             */
+            self::assertMatchesRegularExpression('/^[0-9a-f]{32}$/', $span['traceId']);
+            self::assertMatchesRegularExpression('/^[0-9a-f]{16}$/', $span['spanId']);
+
+            // Enum values as integers, never as the enum name strings.
+            self::assertSame(2, $span['kind']);
+            self::assertSame(2, $span['status']['code']);
+            self::assertStringNotContainsString('SPAN_KIND_', $request['body']);
+            self::assertStringNotContainsString('STATUS_CODE_', $request['body']);
+
+            /*
+             * lowerCamelCase keys only: the field names of the protobuf
+             * schema (snake_case) must not appear as JSON keys.
+             */
+            self::assertArrayHasKey('startTimeUnixNano', $span);
+            self::assertArrayHasKey('endTimeUnixNano', $span);
+
+            foreach ([...array_keys($document), ...array_keys($span)] as $key) {
+                self::assertMatchesRegularExpression('/^[a-z][a-zA-Z0-9]*$/', $key);
+            }
+
+            // int64 and fixed64 (including the timestamp fields) as decimal strings.
+            self::assertIsString($span['startTimeUnixNano']);
+            self::assertIsString($span['endTimeUnixNano']);
+            self::assertMatchesRegularExpression('/^\d{1,20}$/', $span['startTimeUnixNano']);
+            self::assertMatchesRegularExpression('/^\d{1,20}$/', $span['endTimeUnixNano']);
+        } finally {
+            $this->stopRawCaptureServers();
+        }
     }
     /*
      * =========================================================================
@@ -530,6 +715,91 @@ final class OtlpExporterTest extends TestCase {
             'precedence',
             $this->spanNames($this->traces[0]),
         );
+    }
+    #[Group('traces')]
+    public function testOtlpEndpointWithTrailingSlashAppendsSignalPath(): void
+    {
+        /*
+         * "An SDK MUST NOT modify the URL in ways other than specified
+         * above" (protocol/exporter.md), and the signal paths are appended
+         * to the generic base URL. A base that already ends with a slash must
+         * therefore yield exactly /v1/<signal>, not a doubled slash.
+         *
+         * The control run shows the other half of the same rule: a
+         * signal-specific endpoint is used as-is, so its trailing slash is
+         * kept and nothing is appended.
+         */
+        $baseUrl = $this->startRawCaptureServer();
+
+        try {
+            $this->runOTel(
+                static function (): void {
+                    Globals::tracerProvider()
+                        ->getTracer('test')
+                        ->spanBuilder('trailing-slash-base')
+                        ->startSpan()
+                        ->end();
+
+                    Globals::meterProvider()
+                        ->getMeter('test')
+                        ->createCounter('trailing-slash.counter')
+                        ->add(1);
+
+                    Globals::loggerProvider()
+                        ->getLogger('test')
+                        ->logRecordBuilder()
+                        ->setBody('trailing-slash-log')
+                        ->emit();
+                },
+                'OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=',
+                'OTEL_EXPORTER_OTLP_METRICS_ENDPOINT=',
+                'OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=',
+                'OTEL_EXPORTER_OTLP_ENDPOINT=' . $baseUrl . '/',
+            );
+
+            self::assertCount(3, $this->rawRequests);
+
+            /*
+             * The exporter uses a connection pool, so the signals may arrive
+             * in any order; key the capture by request target.
+             */
+            $requests = [];
+            foreach ($this->rawRequests as $request) {
+                $requests[$request['target']] = $request;
+            }
+
+            $targets = array_keys($requests);
+            sort($targets);
+
+            self::assertSame(['/v1/logs', '/v1/metrics', '/v1/traces'], $targets);
+            self::assertStringContainsString(
+                'trailing-slash-base',
+                $requests['/v1/traces']['body'],
+            );
+
+            /*
+             * The capture is not reset between runs of one test method, so
+             * clear it before the control run.
+             */
+            $this->rawRequests = [];
+
+            $this->runOTel(
+                static function (): void {
+                    Globals::tracerProvider()
+                        ->getTracer('test')
+                        ->spanBuilder('trailing-slash-specific')
+                        ->startSpan()
+                        ->end();
+                },
+                'OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=' . $baseUrl . '/v1/traces/',
+            );
+
+            self::assertCount(1, $this->rawRequests);
+            self::assertSame('/v1/traces/', $this->rawRequests[0]['target']);
+            self::assertStringContainsString('trailing-slash-specific', $this->rawRequests[0]['body']);
+        } finally {
+            $this->stopRawCaptureServers();
+        }
     }
     /*
      * =========================================================================
@@ -985,5 +1255,67 @@ final class OtlpExporterTest extends TestCase {
         }
 
         self::assertSame('a b', $values);
+    }
+
+    /*
+     * =========================================================================
+     * Raw wire capture
+     * =========================================================================
+     */
+
+    /** @var list<SocketHttpServer> */
+    private array $rawServers = [];
+
+    /**
+     * Every request received by a raw capture server, in arrival order.
+     *
+     * @var list<array{target: string, headers: array<string, string>, body: string}>
+     */
+    private array $rawRequests = [];
+
+    /**
+     * Starts a capture server that records each request exactly as it arrives
+     * on the wire - request target, headers and undecoded body - and answers
+     * with an empty success response in the encoding the request used. Unlike
+     * the collector built by OTelEndpointTrait it never parses or
+     * re-serializes the payload, so tests can assert on the OTLP wire format
+     * itself instead of on a capture that has been round-tripped through the
+     * protobuf library.
+     *
+     * @return string base URL of the capture server
+     */
+    private function startRawCaptureServer(): string {
+        $server = SocketHttpServer::createForDirectAccess(new NullLogger());
+
+        $handler = new ClosureRequestHandler(function (Request $request): Response {
+            $contentType = $request->getHeader('content-type');
+
+            $this->rawRequests[] = [
+                'target' => $request->getUri()->getPath(),
+                'headers' => $request->getHeaders(),
+                'body' => $request->getBody()->buffer(),
+            ];
+
+            return new Response(
+                HttpStatus::OK,
+                $contentType === null ? [] : ['content-type' => $contentType],
+                $contentType === 'application/json' ? '{}' : '',
+            );
+        });
+
+        $server->expose(new InternetAddress('127.0.0.1', 0));
+        $server->start($handler, new DefaultErrorHandler());
+        $this->rawServers[] = $server;
+
+        /** @noinspection HttpUrlsUsage */
+        return 'http://' . $server->getServers()[0]->getAddress()->toString();
+    }
+
+    private function stopRawCaptureServers(): void {
+        foreach ($this->rawServers as $server) {
+            $server->stop();
+        }
+
+        $this->rawServers = [];
     }
 }

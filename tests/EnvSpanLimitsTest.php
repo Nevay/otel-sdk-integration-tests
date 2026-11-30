@@ -261,6 +261,204 @@ final class EnvSpanLimitsTest extends TestCase {
     }
 
     /**
+     * "Span Limits" gives EventCountLimit a Default of 128, which
+     * configuration/sdk-environment-variables.md documents as the default of
+     * OTEL_SPAN_EVENT_COUNT_LIMIT. With the variable unset, a span keeps at
+     * most 128 events, and the count of the dropped ones is exported.
+     */
+    public function testDefaultEventCountLimitIs128(): void
+    {
+        $this->runOTel(
+            static function (): void {
+                $span = Globals::tracerProvider()
+                    ->getTracer('test')
+                    ->spanBuilder('default-event-count')
+                    ->startSpan();
+
+                for ($i = 0; $i < 130; $i++) {
+                    $span->addEvent(sprintf('event-%03d', $i));
+                }
+
+                $span->end();
+            },
+            'OTEL_TRACES_SAMPLER=always_on',
+        );
+
+        $base = '$.resourceSpans[*].scopeSpans[*].spans[?(@.name == "default-event-count")]';
+
+        self::assertCount(
+            128,
+            $this->path(
+                $this->combinedTracePayload(),
+                $base . '.events[*]',
+            ),
+        );
+
+        self::assertSame(
+            2,
+            $this->pathFirst(
+                $this->combinedTracePayload(),
+                $base . '.droppedEventsCount',
+                'the count of events dropped due to the default event count limit',
+            ),
+        );
+    }
+
+    /**
+     * "Span Limits" gives LinkCountLimit a Default of 128, which
+     * configuration/sdk-environment-variables.md documents as the default of
+     * OTEL_SPAN_LINK_COUNT_LIMIT. With the variable unset, a span keeps at
+     * most 128 links, and the count of the dropped ones is exported.
+     */
+    public function testDefaultLinkCountLimitIs128(): void
+    {
+        $this->runOTel(
+            static function (): void {
+                $tracer = Globals::tracerProvider()->getTracer('test');
+
+                $source = $tracer
+                    ->spanBuilder('source')
+                    ->startSpan();
+
+                $context = $source->getContext();
+                $source->end();
+
+                $builder = $tracer->spanBuilder('default-link-count');
+
+                for ($i = 0; $i < 130; $i++) {
+                    $builder->addLink($context);
+                }
+
+                $builder->startSpan()->end();
+            },
+            'OTEL_TRACES_SAMPLER=always_on',
+        );
+
+        $base = '$.resourceSpans[*].scopeSpans[*].spans[?(@.name == "default-link-count")]';
+
+        self::assertCount(
+            128,
+            $this->path(
+                $this->combinedTracePayload(),
+                $base . '.links[*]',
+            ),
+        );
+
+        self::assertSame(
+            2,
+            $this->pathFirst(
+                $this->combinedTracePayload(),
+                $base . '.droppedLinksCount',
+                'the count of links dropped due to the default link count limit',
+            ),
+        );
+    }
+
+    /**
+     * "Span Limits" gives AttributePerEventCountLimit a Default of 128, which
+     * configuration/sdk-environment-variables.md documents as the default of
+     * OTEL_EVENT_ATTRIBUTE_COUNT_LIMIT. With the variable unset, a single
+     * event keeps at most 128 of its 130 attributes, and reports the number
+     * it dropped.
+     */
+    public function testDefaultEventAttributeCountLimitIs128(): void
+    {
+        $this->runOTel(
+            static function (): void {
+                $attributes = [];
+
+                for ($i = 0; $i < 130; $i++) {
+                    $attributes[sprintf('a%03d', $i)] = 'v';
+                }
+
+                $span = Globals::tracerProvider()
+                    ->getTracer('test')
+                    ->spanBuilder('default-event-attributes')
+                    ->startSpan();
+
+                $span->addEvent('event', $attributes);
+
+                $span->end();
+            },
+            'OTEL_TRACES_SAMPLER=always_on',
+        );
+
+        $base = '$.resourceSpans[*].scopeSpans[*].spans[?(@.name == "default-event-attributes")].events[0]';
+
+        self::assertCount(
+            128,
+            $this->path(
+                $this->combinedTracePayload(),
+                $base . '.attributes[*]',
+            ),
+        );
+
+        self::assertSame(
+            2,
+            $this->pathFirst(
+                $this->combinedTracePayload(),
+                $base . '.droppedAttributesCount',
+                'the count of attributes dropped from the event due to the default per-event attribute count limit',
+            ),
+        );
+    }
+
+    /**
+     * "Span Limits" gives AttributePerLinkCountLimit a Default of 128, which
+     * configuration/sdk-environment-variables.md documents as the default of
+     * OTEL_LINK_ATTRIBUTE_COUNT_LIMIT. With the variable unset, a single link
+     * keeps at most 128 of its 130 attributes, and reports the number it
+     * dropped.
+     */
+    public function testDefaultLinkAttributeCountLimitIs128(): void
+    {
+        $this->runOTel(
+            static function (): void {
+                $attributes = [];
+
+                for ($i = 0; $i < 130; $i++) {
+                    $attributes[sprintf('a%03d', $i)] = 'v';
+                }
+
+                $tracer = Globals::tracerProvider()->getTracer('test');
+
+                $source = $tracer
+                    ->spanBuilder('source')
+                    ->startSpan();
+
+                $context = $source->getContext();
+                $source->end();
+
+                $tracer
+                    ->spanBuilder('default-link-attributes')
+                    ->addLink($context, $attributes)
+                    ->startSpan()
+                    ->end();
+            },
+            'OTEL_TRACES_SAMPLER=always_on',
+        );
+
+        $base = '$.resourceSpans[*].scopeSpans[*].spans[?(@.name == "default-link-attributes")].links[0]';
+
+        self::assertCount(
+            128,
+            $this->path(
+                $this->combinedTracePayload(),
+                $base . '.attributes[*]',
+            ),
+        );
+
+        self::assertSame(
+            2,
+            $this->pathFirst(
+                $this->combinedTracePayload(),
+                $base . '.droppedAttributesCount',
+                'the count of attributes dropped from the link due to the default per-link attribute count limit',
+            ),
+        );
+    }
+
+    /**
      * Numeric environment variables: an unparseable value must be treated as
      * unset, so the default span attribute count limit (128) applies and all
      * three attributes are exported.

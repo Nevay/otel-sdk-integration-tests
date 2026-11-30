@@ -1055,6 +1055,233 @@ final class ConfigMetricPipelineTest extends TestCase {
         }
     }
 
+    /*
+     * What a collection carries over to the next one depends on the point kind
+     * (metrics/sdk.md:1481-1489, with the accumulation rule for asynchronous
+     * instruments at :872):
+     *
+     * - A synchronous counter contributes recorded measurements. Under
+     *   cumulative temporality its series MUST keep appearing in every
+     *   collection, with a startTimeUnixNano that does not change; under delta
+     *   temporality it MUST only appear in the collection that consumed the
+     *   measurement.
+     * - An asynchronous counter contributes what its callback observed for the
+     *   current collection: an attribute set observed in an earlier collection
+     *   is not re-aggregated, so the metric stream moves to the newly observed
+     *   attribute set.
+     *
+     * The scenario records 7 with {k:a} once and then idles, while the async
+     * callback observes {k:first} on its first invocation only and {k:later}
+     * on every later one. MeterProvider::forceFlush() drives the collections,
+     * so their number does not depend on the reader's own schedule.
+     */
+    public function testCrossCollectionPersistenceDiffersBetweenSynchronousAndAsynchronousPoints(): void
+    {
+        $scenario = static function (): void {
+            $meter = Globals::meterProvider()->getMeter('persistence-test');
+
+            $meter->createCounter('persist.sync.counter')
+                ->add(7, ['k' => 'a']);
+
+            $meter->createObservableCounter('persist.async.counter')
+                ->observe(
+                    static function (ObserverInterface $observer): void {
+                        static $observations = 0;
+                        $observations++;
+
+                        if ($observations === 1) {
+                            $observer->observe(1, ['k' => 'first']);
+                        } else {
+                            $observer->observe($observations, ['k' => 'later']);
+                        }
+                    },
+                );
+
+            for ($cycle = 0; $cycle < 3; $cycle++) {
+                Globals::meterProvider()->forceFlush();
+
+                delay(0.05);
+            }
+
+            echo 'done';
+        };
+
+        /*
+         * Cumulative preference.
+         */
+        $output = $this->runOTelConfig(
+            <<<'YAML'
+            file_format: "1.2"
+
+            meter_provider:
+              readers:
+                - periodic:
+                    interval: 60000
+                    exporter:
+                      otlp_http:
+                        endpoint: ${OTEL_EXPORTER_OTLP_METRICS_ENDPOINT}
+                        temporality_preference: cumulative
+            YAML,
+            $scenario,
+        );
+
+        self::assertSame('done', $output);
+
+        /*
+         * The async metric is observed in every collection, so its collections
+         * are the timeline the synchronous metric is compared against.
+         */
+        $collections = $this->collectionsOf('persist.async.counter');
+        $times = array_keys($collections);
+
+        self::assertGreaterThanOrEqual(
+            3,
+            count($times),
+            'Expected the metrics to be exported by multiple collection cycles.',
+        );
+
+        $sync = $this->collectionsOf('persist.sync.counter');
+        $recorded = self::seriesKey(['k' => 'a']);
+        $start = null;
+
+        foreach ($times as $index => $time) {
+            $point = $sync[$time][$recorded] ?? null;
+
+            self::assertNotNull(
+                $point,
+                sprintf(
+                    'Collection %d no longer carries the synchronous counter series under cumulative temporality.',
+                    $index + 1,
+                ),
+            );
+
+            self::assertSame('7', $point['asInt']);
+
+            $start ??= (string) $point['startTimeUnixNano'];
+
+            self::assertSame(
+                $start,
+                (string) $point['startTimeUnixNano'],
+                sprintf(
+                    'The startTimeUnixNano of the cumulative series changed in collection %d.',
+                    $index + 1,
+                ),
+            );
+        }
+
+        $first = self::seriesKey(['k' => 'first']);
+        $later = self::seriesKey(['k' => 'later']);
+
+        self::assertArrayHasKey(
+            $first,
+            $collections[$times[0]],
+            'The first collection does not carry the attribute set observed by the callback.',
+        );
+
+        foreach (array_slice($times, 1) as $index => $time) {
+            self::assertArrayNotHasKey(
+                $first,
+                $collections[$time],
+                sprintf(
+                    'Collection %d re-aggregated an attribute set the callback observed in an earlier collection.',
+                    $index + 2,
+                ),
+            );
+
+            self::assertArrayHasKey(
+                $later,
+                $collections[$time],
+                sprintf(
+                    'Collection %d does not carry the attribute set the callback observed for it.',
+                    $index + 2,
+                ),
+            );
+        }
+
+        /*
+         * Delta preference. Captures are not reset between runs of one test
+         * method, so they are reset here.
+         */
+        $this->metrics = [];
+
+        $output = $this->runOTelConfig(
+            <<<'YAML'
+            file_format: "1.2"
+
+            meter_provider:
+              readers:
+                - periodic:
+                    interval: 60000
+                    exporter:
+                      otlp_http:
+                        endpoint: ${OTEL_EXPORTER_OTLP_METRICS_ENDPOINT}
+                        temporality_preference: delta
+            YAML,
+            $scenario,
+        );
+
+        self::assertSame('done', $output);
+
+        $collections = $this->collectionsOf('persist.async.counter');
+        $times = array_keys($collections);
+
+        self::assertGreaterThanOrEqual(
+            3,
+            count($times),
+            'Expected the metrics to be exported by multiple collection cycles.',
+        );
+
+        $sync = $this->collectionsOf('persist.sync.counter');
+
+        self::assertArrayHasKey(
+            $times[0],
+            $sync,
+            'The first collection does not carry the recorded measurement.',
+        );
+
+        self::assertSame(
+            '7',
+            $sync[$times[0]][$recorded]['asInt'] ?? null,
+        );
+
+        foreach (array_slice($times, 1) as $index => $time) {
+            self::assertArrayNotHasKey(
+                $time,
+                $sync,
+                sprintf(
+                    'Collection %d carries the synchronous counter, although delta temporality only exports measurements recorded since the previous collection.',
+                    $index + 2,
+                ),
+            );
+        }
+
+        self::assertArrayHasKey(
+            $first,
+            $collections[$times[0]],
+            'The first collection does not carry the attribute set observed by the callback.',
+        );
+
+        foreach (array_slice($times, 1) as $index => $time) {
+            self::assertArrayNotHasKey(
+                $first,
+                $collections[$time],
+                sprintf(
+                    'Collection %d re-aggregated an attribute set the callback observed in an earlier collection.',
+                    $index + 2,
+                ),
+            );
+
+            self::assertArrayHasKey(
+                $later,
+                $collections[$time],
+                sprintf(
+                    'Collection %d does not carry the attribute set the callback observed for it.',
+                    $index + 2,
+                ),
+            );
+        }
+    }
+
     public function testDefaultHistogramUsesSpecBoundaries(): void
     {
         $this->runOTelConfig(
@@ -1100,5 +1327,156 @@ final class ConfigMetricPipelineTest extends TestCase {
          * The recorded value falls into the (5.0, 10.0] bucket.
          */
         self::assertSame('1', $dataPoint['bucketCounts'][2]);
+    }
+
+    /*
+     * The ExplicitBucketBoundaries advisory parameter applies whenever the
+     * explicit bucket histogram aggregation is used: it MUST be used when no
+     * view matches the instrument, and also when a matching view selects the
+     * default aggregation, while a view that specifies explicit bucket
+     * histogram aggregation itself - with or without boundaries - MUST take
+     * precedence over the advisory parameter.
+     */
+    public function testAdvisoryExplicitBucketBoundariesAreUsedUnlessAViewSpecifiesTheAggregation(): void
+    {
+        $this->runOTelConfig(
+            <<<'YAML'
+            file_format: "1.2"
+
+            meter_provider:
+              readers:
+                - periodic:
+                    interval: 60000
+                    exporter:
+                      otlp_http:
+                        endpoint: ${env:OTEL_EXPORTER_OTLP_METRICS_ENDPOINT}
+
+              views:
+                - selector:
+                    instrument_name: advisory.default.histogram
+                  stream:
+                    aggregation:
+                      default:
+
+                - selector:
+                    instrument_name: advisory.overridden.histogram
+                  stream:
+                    aggregation:
+                      explicit_bucket_histogram:
+                        boundaries:
+                          - 10
+                          - 100
+            YAML,
+            static function (): void {
+                $meter = Globals::meterProvider()->getMeter('advisory-test');
+
+                /*
+                 * All three instruments carry the same advisory boundaries;
+                 * only the view configuration differs.
+                 */
+                $advisory = ['ExplicitBucketBoundaries' => [1, 2, 4]];
+
+                foreach (
+                    [
+                        'advisory.unmatched.histogram',
+                        'advisory.default.histogram',
+                        'advisory.overridden.histogram',
+                    ] as $name
+                ) {
+                    $meter->createHistogram($name, 'ms', null, $advisory)->record(3);
+                }
+            },
+        );
+
+        self::assertNotEmpty($this->metrics);
+
+        $payload = $this->lastMetricExport();
+
+        /*
+         * No view matches the instrument: the advisory boundaries are used.
+         */
+        self::assertEquals(
+            [1, 2, 4],
+            $this->dataPoint(
+                $payload,
+                'advisory.unmatched.histogram',
+                [],
+                'histogram',
+            )['explicitBounds'],
+        );
+
+        /*
+         * A matching view that selects the default aggregation keeps the
+         * advisory boundaries.
+         */
+        self::assertEquals(
+            [1, 2, 4],
+            $this->dataPoint(
+                $payload,
+                'advisory.default.histogram',
+                [],
+                'histogram',
+            )['explicitBounds'],
+        );
+
+        /*
+         * A matching view with its own explicit bucket histogram aggregation
+         * takes precedence over the advisory parameter.
+         */
+        self::assertEquals(
+            [10, 100],
+            $this->dataPoint(
+                $payload,
+                'advisory.overridden.histogram',
+                [],
+                'histogram',
+            )['explicitBounds'],
+        );
+    }
+
+    /*
+     * =========================================================================
+     * Collection helpers
+     * =========================================================================
+     */
+
+    /**
+     * The collections of one metric contained in the captured exports, ordered
+     * by collection time: collection time => attribute set (see seriesKey())
+     * => data point. A collection is what a single Collect() produced - all of
+     * its data points carry the same timeUnixNano - while the export requests
+     * carrying them may still arrive out of order.
+     *
+     * @return array<int, array<string, array<string, mixed>>>
+     */
+    private function collectionsOf(string $metricName): array {
+        $collections = [];
+
+        foreach ($this->metrics as $payload) {
+            foreach ($this->dataPoints($payload, $metricName) as $point) {
+                $attributes = [];
+
+                foreach ($point['attributes'] ?? [] as $attribute) {
+                    $attributes[$attribute['key']] = $this->attributeValue($attribute['value'] ?? []);
+                }
+
+                $collections[(int) $point['timeUnixNano']][self::seriesKey($attributes)] = $point;
+            }
+        }
+
+        ksort($collections);
+
+        return $collections;
+    }
+
+    /**
+     * Canonical key of an attribute set, as used by collectionsOf().
+     *
+     * @param array<non-empty-string, mixed> $attributes
+     */
+    private static function seriesKey(array $attributes): string {
+        ksort($attributes);
+
+        return json_encode($attributes, JSON_THROW_ON_ERROR);
     }
 }

@@ -317,6 +317,26 @@ final class GrpcTest extends TestCase {
     }
 
     #[Group('env'), Group('traces')]
+    public function testEnvGrpcHttpsSchemeTakesPrecedenceOverInsecureEnvVar(): void {
+        /*
+         * protocol/exporter.md, "Endpoint (OTLP/gRPC)": "A scheme of `https`
+         * indicates a secure connection and takes precedence over the
+         * `insecure` configuration setting." The generic insecure variable is
+         * set to true, so only the explicit scheme may decide the transport:
+         * the first bytes on the connection must be a TLS ClientHello record
+         * (0x16 0x03), not the HTTP/2 connection preface of a plaintext dial.
+         */
+        $this->assertGrpcDial(
+            static fn (int $port): array => [
+                'OTEL_EXPORTER_OTLP_TRACES_PROTOCOL' => 'grpc',
+                'OTEL_EXPORTER_OTLP_TRACES_ENDPOINT' => "https://127.0.0.1:$port",
+                'OTEL_EXPORTER_OTLP_INSECURE' => 'true',
+            ],
+            "\x16\x03",
+        );
+    }
+
+    #[Group('env'), Group('traces')]
     public function testGenericGrpcInsecureEnvVarDialsPlaintext(): void {
         $this->assertPlaintextGrpcDial(static fn (int $port): array => [
             'OTEL_EXPORTER_OTLP_TRACES_PROTOCOL' => 'grpc',

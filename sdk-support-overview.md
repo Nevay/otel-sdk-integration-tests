@@ -5,10 +5,10 @@ test that verifies specification-defined behavior — against the two SDKs under
 `sdks/`. Generated from full suite runs (JUnit logs); regenerate with
 `make test-all`, which writes `.junit-<sdk>.xml` for both SDKs.
 
-- **tbachert run:** 450 tests executed, **450 passing / 0 failing** (`spec` +
+- **tbachert run:** 493 tests executed, **493 passing / 0 failing** (`spec` +
   `tbachert` groups): the whole shared `spec` group passes, as do the 4
   vendor-specific tests.
-- **official run:** 452 tests executed, **348 passing / 104 failing**
+- **official run:** 495 tests executed, **391 passing / 104 failing**
   (`spec` + `official` groups). All 104 failures are shared spec tests: 26 in
   environment-variable mode, 78 in configuration-file mode. As the JUnit log
   splits them: **12 errors, 92 assertion failures**. All 12 errors are the
@@ -16,8 +16,8 @@ test that verifies specification-defined behavior — against the two SDKs under
   which fail before the SDK is built; every other failure is an assertion about
   exported data or emitted output.
 
-The matrix covers the 446 shared `spec` tests (163 environment-variable mode,
-283 configuration-file mode per SDK); vendor-specific tests
+The matrix covers the 489 shared `spec` tests (178 environment-variable mode,
+311 configuration-file mode per SDK); vendor-specific tests
 (`TbachertSpecificTest`, `OfficialSpecificTest`) are documented in the README
 and are not part of this overview. A test that verifies specification-defined
 behavior is kept and reported when an SDK fails it, rather than relaxed or
@@ -47,18 +47,23 @@ Footnotes are collected below the tables.
 
 | Behavior | tbachert env | tbachert config | official env | official config |
 |---|---|---|---|---|
-| Propagators: tracecontext, baggage, b3 (injection & extraction) | ✅ 17/17 | ✅ 7/7 | ✅ 17/17 | ✅ 7/7 |
+| Propagators: tracecontext, baggage, b3 (injection & extraction) | ✅ 22/22 | ✅ 12/12 | ✅ 22/22 | ✅ 12/12 |
 | Cross-signal correlation: logs & metrics carry the active span context | ✅ 4/4 | ✅ 1/1 | ✅ 4/4 | ❌ 0/1¹ |
 
 <details>
-<summary>Propagators: tracecontext, baggage, b3 (injection & extraction) — 24 tests (17 env · 7 config)</summary>
+<summary>Propagators: tracecontext, baggage, b3 (injection & extraction) — 34 tests (22 env · 12 config)</summary>
 
 - `ConfigPropagatorTest::testConfigFileCanConfigureOnlyTraceContextPropagator` — tbachert ✅ · official ✅
 - `ConfigPropagatorTest::testConfigFileCompositeListConfiguresPropagators` — tbachert ✅ · official ✅
 - `ConfigPropagatorTest::testConfigFilePropagatorB3CompositeInjectsSingleHeader` — tbachert ✅ · official ✅
 - `ConfigPropagatorTest::testConfigFilePropagatorB3MultiCompositeInjectsHeaders` — tbachert ✅ · official ✅
+- `ConfigPropagatorTest::testConfigFilePropagatorFieldsListExactlyTheHeadersTheyInject` — tbachert ✅ · official ✅
 - `ConfigPropagatorTest::testConfigFilePropagatorsAreUsedForInjection` — tbachert ✅ · official ✅
 - `ConfigPropagatorTest::testConfigFilePropagatorsConfigureTraceContextAndBaggage` — tbachert ✅ · official ✅
+- `ConfigPropagatorTest::testConfigFileTraceContextPropagatorIgnoresInvalidTraceParent` — tbachert ✅ · official ✅
+- `ConfigPropagatorTest::testConfigFileTraceContextPropagatorMatchesTraceParentKeyCaseInsensitively` — tbachert ✅ · official ✅
+- `ConfigPropagatorTest::testConfigFileTraceContextPropagatorParsesHigherTraceParentVersionBestEffort` — tbachert ✅ · official ✅
+- `ConfigPropagatorTest::testConfigFileTraceContextPropagatorPropagatesTraceStateUnchanged` — tbachert ✅ · official ✅
 - `ConfigPropagatorTest::testConfigFileWithoutPropagatorInjectsNothing` — tbachert ✅ · official ✅
 - `EnvPropagatorTest::testB3MultiPropagatorExtractsParentContext` — tbachert ✅ · official ✅
 - `EnvPropagatorTest::testB3MultiPropagatorInjectsHeaders` — tbachert ✅ · official ✅
@@ -72,11 +77,16 @@ Footnotes are collected below the tables.
 - `EnvPropagatorTest::testEmptyPropagatorsEnvironmentVariableFallsBackToDefaults` — tbachert ✅ · official ✅
 - `EnvPropagatorTest::testMultiplePropagators` — tbachert ✅ · official ✅
 - `EnvPropagatorTest::testNonePropagator` — tbachert ✅ · official ✅
+- `EnvPropagatorTest::testPropagatorFieldsListExactlyTheHeadersItInjects` — tbachert ✅ · official ✅
 - `EnvPropagatorTest::testPropagatorsEnvironmentVariableAreUsedForInjection` — tbachert ✅ · official ✅
 - `EnvPropagatorTest::testPropagatorsEnvironmentVariableCanConfigureOnlyTraceContextPropagator` — tbachert ✅ · official ✅
 - `EnvPropagatorTest::testPropagatorsEnvironmentVariableConfiguresTraceContextAndBaggage` — tbachert ✅ · official ✅
 - `EnvPropagatorTest::testPropagatorsEnvironmentVariableIsCaseInsensitive` — tbachert ✅ · official ✅
 - `EnvPropagatorTest::testTraceContextPropagator` — tbachert ✅ · official ✅
+- `EnvPropagatorTest::testTraceContextPropagatorIgnoresInvalidTraceParent` — tbachert ✅ · official ✅
+- `EnvPropagatorTest::testTraceContextPropagatorMatchesTraceParentKeyCaseInsensitively` — tbachert ✅ · official ✅
+- `EnvPropagatorTest::testTraceContextPropagatorParsesHigherTraceParentVersionBestEffort` — tbachert ✅ · official ✅
+- `EnvPropagatorTest::testTraceContextPropagatorPropagatesTraceStateUnchanged` — tbachert ✅ · official ✅
 
 </details>
 
@@ -100,9 +110,9 @@ Footnotes are collected below the tables.
 | Composite samplers in configuration mode: `rule_based` routing, `probability` and `parent_threshold` trace-state behaviour | – | ✅ 32/32 | – | ⚠️ 31/32³ ⁴ |
 | `always_record` sampler (node that exists only in data model 1.2) | – | ✅ 2/2 | – | ❌ 0/2⁵ |
 | `jaeger_remote` sampler (remote dial, strategies, initial sampler) | ✅ 5/5 | ✅ 3/3 | ❌ 0/5⁶ | ❌ 0/3⁶ |
-| Span & attribute limits (count, value length, depth) | ✅ 11/11 | ✅ 6/6 | ⚠️ 10/11² | ⚠️ 3/6⁷ |
-| Batch & simple span processors | ✅ 5/5 | ✅ 5/5 | ⚠️ 4/5⁸ | ✅ 5/5 |
-| Span details: status, events, kinds, links, attribute value types | ✅ 5/5 | ✅ 1/1 | ✅ 5/5 | ✅ 1/1 |
+| Span & attribute limits (count, value length, depth) | ✅ 15/15 | ✅ 8/8 | ⚠️ 14/15² | ⚠️ 5/8⁷ |
+| Batch & simple span processors | ✅ 5/5 | ✅ 8/8 | ⚠️ 4/5⁸ | ✅ 8/8 |
+| Span details: status, events, kinds, links, attribute value types, instrumentation scope, trace state | ✅ 5/5 | ✅ 3/3 | ✅ 5/5 | ✅ 3/3 |
 
 <details>
 <summary>End-to-end span export & cross-service context propagation (incl. mixed env/config-file services) — 3 tests (1 env · 2 config)</summary>
@@ -206,16 +216,22 @@ Footnotes are collected below the tables.
 </details>
 
 <details>
-<summary>Span & attribute limits (count, value length, depth) — 17 tests (11 env · 6 config)</summary>
+<summary>Span & attribute limits (count, value length, depth) — 23 tests (15 env · 8 config)</summary>
 
 - `ConfigLimitsTest::testAttributeValueDepthLimitTruncatesNestedValues` — tbachert ✅ · official ❌
 - `ConfigLimitsTest::testDefaultAttributeCountLimitIs128` — tbachert ✅ · official ✅
 - `ConfigLimitsTest::testDefaultAttributeValueDepthLimitIs64` — tbachert ✅ · official ❌
+- `ConfigLimitsTest::testDroppedCountsAreReportedToExporters` — tbachert ✅ · official ✅
 - `ConfigLimitsTest::testGeneralAttributeLimits` — tbachert ✅ · official ✅
+- `ConfigLimitsTest::testSpanLimitDiscardDiagnosticIsPrintedAtMostOncePerSpan` — tbachert ✅ · official ✅
 - `ConfigLimitsTest::testSpanLimits` — tbachert ✅ · official ✅
 - `ConfigLimitsTest::testTracerProviderAttributeValueDepthLimitTruncatesNestedValues` — tbachert ✅ · official ❌
 - `EnvSpanLimitsTest::testAttributeCountLimit` — tbachert ✅ · official ✅
 - `EnvSpanLimitsTest::testAttributeValueLengthLimit` — tbachert ✅ · official ✅
+- `EnvSpanLimitsTest::testDefaultEventAttributeCountLimitIs128` — tbachert ✅ · official ✅
+- `EnvSpanLimitsTest::testDefaultEventCountLimitIs128` — tbachert ✅ · official ✅
+- `EnvSpanLimitsTest::testDefaultLinkAttributeCountLimitIs128` — tbachert ✅ · official ✅
+- `EnvSpanLimitsTest::testDefaultLinkCountLimitIs128` — tbachert ✅ · official ✅
 - `EnvSpanLimitsTest::testEventAttributeCountLimit` — tbachert ✅ · official ✅
 - `EnvSpanLimitsTest::testLinkAttributeCountLimit` — tbachert ✅ · official ✅
 - `EnvSpanLimitsTest::testSpanAttributeCountLimit` — tbachert ✅ · official ✅
@@ -229,8 +245,11 @@ Footnotes are collected below the tables.
 </details>
 
 <details>
-<summary>Batch & simple span processors — 10 tests (5 env · 5 config)</summary>
+<summary>Batch & simple span processors — 13 tests (5 env · 8 config)</summary>
 
+- `ConfigBasicTest::testDefaultMaxExportBatchSizeTriggersExport` — tbachert ✅ · official ✅
+- `ConfigBasicTest::testForceFlushExportsQueuedSpansBeforeShutdown` — tbachert ✅ · official ✅
+- `ConfigBasicTest::testShutdownExportsQueuedSpans` — tbachert ✅ · official ✅
 - `ConfigBatchSpanProcessorTest::testBatchSpanProcessorExportTimeoutIsAccepted` — tbachert ✅ · official ✅
 - `ConfigBatchSpanProcessorTest::testBatchSpanProcessorMaxExportBatchSize` — tbachert ✅ · official ✅
 - `ConfigBatchSpanProcessorTest::testBatchSpanProcessorScheduleDelay` — tbachert ✅ · official ✅
@@ -245,8 +264,10 @@ Footnotes are collected below the tables.
 </details>
 
 <details>
-<summary>Span details: status, events, kinds, links, attribute value types — 6 tests (5 env · 1 config)</summary>
+<summary>Span details: status, events, kinds, links, attribute value types, instrumentation scope, trace state — 8 tests (5 env · 3 config)</summary>
 
+- `ConfigBasicTest::testChildSpanInheritsParentTraceState` — tbachert ✅ · official ✅
+- `ConfigBasicTest::testInstrumentationScopeIdentityIsExported` — tbachert ✅ · official ✅
 - `ConfigBasicTest::testSpansExportedWithStatusEventsKindsAndLinks` — tbachert ✅ · official ✅
 - `EnvSpanDetailsTest::testSpanAttributesPreserveValueTypes` — tbachert ✅ · official ✅
 - `EnvSpanDetailsTest::testSpanEventsAreExportedWithAttributes` — tbachert ✅ · official ✅
@@ -260,22 +281,23 @@ Footnotes are collected below the tables.
 
 | Behavior | tbachert env | tbachert config | official env | official config |
 |---|---|---|---|---|
-| Metric pipeline: instruments, series separation, gauge/counter semantics | – | ✅ 8/8 | – | 🟨 2/8⁹ ¹⁰ |
+| Metric pipeline: instruments, series separation, gauge/counter semantics | – | ✅ 9/9 | – | 🟨 3/9⁹ ¹⁰ |
 | Exemplar filter (always_on/off, trace_based, invalid fallback) | ✅ 4/4 | ✅ 4/4 | ⚠️ 3/4¹¹ | ⚠️ 1/4¹¹ |
-| Temporality preference (cumulative/delta/lowmemory) | ✅ 2/2 | ✅ 5/5 | 🟨 1/2⁹ ¹⁰ | 🟨 1/5⁹ ¹⁰ |
+| Temporality preference (cumulative/delta/lowmemory) | ✅ 2/2 | ✅ 6/6 | 🟨 1/2⁹ ¹⁰ | 🟨 2/6⁹ ¹⁰ |
 | Default histogram aggregation (exponential buckets, spec boundaries) | ✅ 1/1 | ✅ 4/4 | ❌ 0/1¹² | ⚠️ 1/4¹² |
-| Collection interval & periodic reader (batch size) | ✅ 2/2 | ✅ 3/3 | ❌ 0/2⁹ ¹⁰ ¹³ | ⚠️ 1/3¹⁴ |
+| Collection interval & periodic reader (batch size) | ✅ 2/2 | ✅ 4/4 | ❌ 0/2⁹ ¹⁰ ¹³ | ⚠️ 2/4¹⁴ |
 | Views: instrument & meter selection (incl. wildcards) | – | ✅ 14/14 | – | ✅ 14/14 |
 | Views: attribute key filtering (include/exclude, precedence) | – | ✅ 4/4 | – | ✅ 4/4 |
-| Views: aggregation overrides (histogram buckets, drop, sum/last-value) | – | ✅ 7/7 | – | ⚠️ 5/7¹⁵ |
+| Views: aggregation overrides (histogram buckets, drop, sum/last-value) | – | ✅ 8/8 | – | ⚠️ 6/8¹⁵ |
 | Views: metric renaming & description | – | ✅ 4/4 | – | ✅ 4/4 |
 | Views: matching behavior (no-match, multiple streams, ordering) | – | ✅ 5/5 | – | ✅ 5/5 |
 | Composable views (same-name merging, unnamed join, application order) | – | ✅ 6/6 | – | ❌ 0/6¹⁶ |
 | Cardinality limits (overflow series) | – | ✅ 10/10 | – | ⚠️ 1/10¹⁷ |
 
 <details>
-<summary>Metric pipeline: instruments, series separation, gauge/counter semantics — 8 tests (0 env · 8 config)</summary>
+<summary>Metric pipeline: instruments, series separation, gauge/counter semantics — 9 tests (0 env · 9 config)</summary>
 
+- `ConfigMetricPipelineTest::testCrossCollectionPersistenceDiffersBetweenSynchronousAndAsynchronousPoints` — tbachert ✅ · official ✅
 - `ConfigMetricPipelineTest::testMetricsGaugeExportsLastValuePerCollection` — tbachert ✅ · official ❌
 - `ConfigMetricPipelineTest::testMetricsPipelineExportsHistogramAggregationAcrossCollections` — tbachert ✅ · official ❌
 - `ConfigMetricPipelineTest::testMetricsPipelineExportsMultipleInstrumentsAcrossMultipleCollectionCycles` — tbachert ✅ · official ❌
@@ -302,8 +324,9 @@ Footnotes are collected below the tables.
 </details>
 
 <details>
-<summary>Temporality preference (cumulative/delta/lowmemory) — 7 tests (2 env · 5 config)</summary>
+<summary>Temporality preference (cumulative/delta/lowmemory) — 8 tests (2 env · 6 config)</summary>
 
+- `ConfigMetricReaderTest::testAsyncCounterUnderDeltaTemporalityExportsChainedDeltas` — tbachert ✅ · official ✅
 - `ConfigMetricReaderTest::testMetricsCumulativeTemporalityPreservesStartTimestamp` — tbachert ✅ · official ❌
 - `ConfigMetricReaderTest::testMetricsExporterUsesCumulativeTemporality` — tbachert ✅ · official ❌
 - `ConfigMetricReaderTest::testMetricsExporterUsesDeltaTemporality` — tbachert ✅ · official ❌
@@ -326,8 +349,9 @@ Footnotes are collected below the tables.
 </details>
 
 <details>
-<summary>Collection interval & periodic reader (batch size) — 5 tests (2 env · 3 config)</summary>
+<summary>Collection interval & periodic reader (batch size) — 6 tests (2 env · 4 config)</summary>
 
+- `ConfigMetricReaderTest::testMeterProviderForceFlushExportsThroughRegisteredReaders` — tbachert ✅ · official ✅
 - `ConfigMetricReaderTest::testPeriodicMetricReader` — tbachert ✅ · official ✅
 - `ConfigMetricReaderTest::testPeriodicReaderMaxExportBatchSizeCountsDataPointsNotMetrics` — tbachert ✅ · official ❌
 - `ConfigMetricReaderTest::testPeriodicReaderMaxExportBatchSizeSplitsExports` — tbachert ✅ · official ❌
@@ -367,8 +391,9 @@ Footnotes are collected below the tables.
 </details>
 
 <details>
-<summary>Views: aggregation overrides (histogram buckets, drop, sum/last-value) — 7 tests (0 env · 7 config)</summary>
+<summary>Views: aggregation overrides (histogram buckets, drop, sum/last-value) — 8 tests (0 env · 8 config)</summary>
 
+- `ConfigMetricPipelineTest::testAdvisoryExplicitBucketBoundariesAreUsedUnlessAViewSpecifiesTheAggregation` — tbachert ✅ · official ✅
 - `ConfigViewsTest::testViewAggregationPreservesInstrumentAttributes` — tbachert ✅ · official ✅
 - `ConfigViewsTest::testViewCanDropAnInstrument` — tbachert ✅ · official ✅
 - `ConfigViewsTest::testViewExplicitDefaultAggregationUsesInstrumentKind` — tbachert ✅ · official ✅
@@ -432,18 +457,20 @@ Footnotes are collected below the tables.
 
 | Behavior | tbachert env | tbachert config | official env | official config |
 |---|---|---|---|---|
-| Log record content: severity, non-string & nested body types | ✅ 3/3 | ✅ 1/1 | ✅ 3/3 | ✅ 1/1 |
+| Log record content: severity, non-string & nested body types, exception attributes, observed timestamp | ✅ 4/4 | ✅ 2/2 | ✅ 4/4 | ✅ 2/2 |
 | Log record limits (attribute count & value length) | ✅ 3/3 | ✅ 2/2 | ✅ 3/3 | ❌ 0/2⁷ |
-| Batch & simple log record processors | ✅ 5/5 | ✅ 3/3 | ⚠️ 4/5⁸ | ✅ 3/3 |
+| Batch & simple log record processors | ✅ 6/6 | ✅ 4/4 | ⚠️ 5/6⁸ | ✅ 4/4 |
 | Log severity threshold & trace-based filtering | – | ✅ 7/7 | – | ⚠️ 1/7¹⁸ |
 
 <details>
-<summary>Log record content: severity, non-string & nested body types — 4 tests (3 env · 1 config)</summary>
+<summary>Log record content: severity, non-string & nested body types, exception attributes, observed timestamp — 6 tests (4 env · 2 config)</summary>
 
+- `ConfigLogRecordTest::testLogRecordExceptionAttributesAreExportedAndUserSuppliedValuesWin` — tbachert ✅ · official ✅
 - `ConfigLogRecordTest::testLogRecordsExportedWithSeverityAndTypedBodies` — tbachert ✅ · official ✅
 - `EnvLogRecordTest::testLogBodySupportsNestedMaps` — tbachert ✅ · official ✅
 - `EnvLogRecordTest::testLogBodySupportsNonStringTypes` — tbachert ✅ · official ✅
 - `EnvLogRecordTest::testLogSeverityNumberAndTextAreExported` — tbachert ✅ · official ✅
+- `EnvLogRecordTest::testObservedTimestampIsSetByTheSdkWhenUnspecified` — tbachert ✅ · official ✅
 
 </details>
 
@@ -459,11 +486,13 @@ Footnotes are collected below the tables.
 </details>
 
 <details>
-<summary>Batch & simple log record processors — 8 tests (5 env · 3 config)</summary>
+<summary>Batch & simple log record processors — 10 tests (6 env · 4 config)</summary>
 
 - `ConfigLogRecordTest::testBatchLogRecordProcessorMaxExportBatchSize` — tbachert ✅ · official ✅
 - `ConfigLogRecordTest::testBatchLogRecordProcessorScheduleDelay` — tbachert ✅ · official ✅
+- `ConfigLogRecordTest::testLoggerProviderForceFlushExportsFromEveryRegisteredProcessor` — tbachert ✅ · official ✅
 - `ConfigLogRecordTest::testSimpleLogRecordProcessorExportsOnEmit` — tbachert ✅ · official ✅
+- `EnvLogRecordTest::testBlrpDefaultMaxExportBatchSizeExportsAFullBatchBeforeShutdown` — tbachert ✅ · official ✅
 - `EnvLogRecordTest::testBlrpDropsLogRecordsWhenQueueIsFull` — tbachert ✅ · official ❌
 - `EnvLogRecordTest::testBlrpExportTimeout` — tbachert ✅ · official ✅
 - `EnvLogRecordTest::testBlrpMaxExportBatchSize` — tbachert ✅ · official ✅
@@ -489,19 +518,21 @@ Footnotes are collected below the tables.
 
 | Behavior | tbachert env | tbachert config | official env | official config |
 |---|---|---|---|---|
-| Resource attributes & service.name | ✅ 8/8 | ✅ 6/6 | ✅ 8/8 | ✅ 6/6 |
+| Resource attributes & service.name | ✅ 8/8 | ✅ 8/8 | ✅ 8/8 | ✅ 8/8 |
 | Entities (`OTEL_ENTITIES`, env detector) | ✅ 7/7 | ✅ 1/1 | ❌ 0/7¹⁹ | ❌ 0/1¹⁹ |
-| Resource detectors & attribute include/exclude (config file) | – | ✅ 11/11 | – | ⚠️ 8/11²⁰ |
+| Resource detectors & attribute include/exclude (config file) | – | ✅ 13/13 | – | ⚠️ 10/13²⁰ |
 | Unrecognized resource detector name (warn & skip) | – | ✅ 2/2 | – | ✅ 2/2 |
 
 <details>
-<summary>Resource attributes & service.name — 14 tests (8 env · 6 config)</summary>
+<summary>Resource attributes & service.name — 16 tests (8 env · 8 config)</summary>
 
 - `ConfigResourceTest::testExplicitResourceAttributesOverrideAttributesList` — tbachert ✅ · official ✅
 - `ConfigResourceTest::testResourceAttributes` — tbachert ✅ · official ✅
+- `ConfigResourceTest::testResourceAttributesAreExemptFromAttributeValueLengthLimit` — tbachert ✅ · official ✅
 - `ConfigResourceTest::testResourceAttributesList` — tbachert ✅ · official ✅
 - `ConfigResourceTest::testResourceAttributesSupportArrayValues` — tbachert ✅ · official ✅
 - `ConfigResourceTest::testResourceAttributesSupportNonStringValues` — tbachert ✅ · official ✅
+- `ConfigResourceTest::testResourceAttributesWithDuplicateKeyAreExportedOnce` — tbachert ✅ · official ✅
 - `ConfigResourceTest::testServiceNameFallsBackToSpecDefaultWhenUnset` — tbachert ✅ · official ✅
 - `EnvResourceTest::testDefaultResourceAttributesIdentifySdkAndComposerPackage` — tbachert ✅ · official ✅
 - `EnvResourceTest::testEmptyServiceNameEnvironmentVariableFallsBackToDefault` — tbachert ✅ · official ✅
@@ -529,12 +560,14 @@ Footnotes are collected below the tables.
 </details>
 
 <details>
-<summary>Resource detectors & attribute include/exclude (config file) — 11 tests (0 env · 11 config)</summary>
+<summary>Resource detectors & attribute include/exclude (config file) — 13 tests (0 env · 13 config)</summary>
 
+- `ConfigResourceTest::testConfiguredResourceAttributesOverrideDetectorAttributes` — tbachert ✅ · official ✅
 - `ConfigResourceTest::testContainerDetectorReportsContainerId` — tbachert ✅ · official ❌
 - `ConfigResourceTest::testHostDetectorPopulatesHostAndOsAttributes` — tbachert ✅ · official ✅
 - `ConfigResourceTest::testMultipleResourceDetectorsAreCombined` — tbachert ✅ · official ✅
 - `ConfigResourceTest::testProcessDetectorReportsProcessAttributes` — tbachert ✅ · official ✅
+- `ConfigResourceTest::testResourceAttributeMergePicksUpdatingValueEvenWhenEmpty` — tbachert ✅ · official ✅
 - `ConfigResourceTest::testResourceDetectionIsDisabledWithoutDetectionNode` — tbachert ✅ · official ✅
 - `ConfigResourceTest::testResourceDetectorExcludesSelectedAttributes` — tbachert ✅ · official ✅
 - `ConfigResourceTest::testResourceDetectorExclusionTakesPrecedenceOverInclusion` — tbachert ✅ · official ✅
@@ -557,15 +590,15 @@ Footnotes are collected below the tables.
 
 | Behavior | tbachert env | tbachert config | official env | official config |
 |---|---|---|---|---|
-| OTLP HTTP exporter options: protocol, headers, compression, endpoints, timeouts, size limits, retries | ✅ 26/26 | ✅ 23/23 | ⚠️ 25/26² | ⚠️ 17/23²¹ |
-| OTLP gRPC exporter (all signals) | ✅ 12/12 | ✅ 4/4 | ✅ 12/12 | ✅ 4/4 |
-| OTLP file exporter (newline-delimited JSON on disk) | – | ✅ 3/3 | – | ✅ 3/3 |
+| OTLP HTTP exporter options: protocol, headers, compression, endpoints, timeouts, size limits, retries | ✅ 29/29 | ✅ 23/23 | ⚠️ 28/29² | ⚠️ 17/23²¹ |
+| OTLP gRPC exporter (all signals) | ✅ 13/13 | ✅ 4/4 | ✅ 13/13 | ✅ 4/4 |
+| OTLP file exporter (newline-delimited JSON on disk) | – | ✅ 4/4 | – | ✅ 4/4 |
 | TLS: CA trust & client certificates (all signals, both protocols) | ✅ 11/11 | ✅ 6/6 | ✅ 11/11 | ✅ 6/6 |
 | Console exporter (stdout) | ✅ 3/3 | ✅ 3/3 | ✅ 3/3 | ✅ 3/3 |
 | Prometheus exporter (pull, translation & escaping) | ✅ 1/1 | ✅ 11/11 | ❌ 0/1²² | ❌ 0/11²² |
 
 <details>
-<summary>OTLP HTTP exporter options: protocol, headers, compression, endpoints, timeouts, size limits, retries — 49 tests (26 env · 23 config)</summary>
+<summary>OTLP HTTP exporter options: protocol, headers, compression, endpoints, timeouts, size limits, retries — 52 tests (29 env · 23 config)</summary>
 
 - `ConfigBasicTest::testOtlpHttpDefaultsToProtobufEncodingWithoutCompression` — tbachert ✅ · official ✅
 - `ConfigBasicTest::testOtlpHttpEncodingJsonIsApplied` — tbachert ✅ · official ✅
@@ -600,11 +633,13 @@ Footnotes are collected below the tables.
 - `OtlpExporterTest::testLogsOtlpTimeoutEnvVarDropsExportWhenCollectorIsSlow` — tbachert ✅ · official ✅
 - `OtlpExporterTest::testMetricExportTimeoutEnvVarDropsExportWhenCollectorIsSlow` — tbachert ✅ · official ✅
 - `OtlpExporterTest::testMetricsOtlpTimeoutEnvVarDropsExportWhenCollectorIsSlow` — tbachert ✅ · official ✅
+- `OtlpExporterTest::testOtlpEndpointWithTrailingSlashAppendsSignalPath` — tbachert ✅ · official ✅
 - `OtlpExporterTest::testOtlpHttpAcceptsResponseWithinSizeLimitAfterDecompression` — tbachert ✅ · official ✅
 - `OtlpExporterTest::testOtlpHttpDiscardsResponseExceedingSizeLimitAfterDecompression` — tbachert ✅ · official ✅
 - `OtlpExporterTest::testOtlpHttpHonorsThrottlingResponse` — tbachert ✅ · official ✅
 - `OtlpExporterTest::testOtlpHttpProtobufProtocolExportsAllSignals` — tbachert ✅ · official ✅
 - `OtlpExporterTest::testOtlpHttpRetriesRetryableStatusCodes` — tbachert ✅ · official ✅
+- `OtlpExporterTest::testOtlpJsonEncodesIdsAsHexEnumsAsIntegersAndInt64AsStrings` — tbachert ✅ · official ✅
 - `OtlpExporterTest::testOtlpProtocolEnvironmentVariableIsCaseInsensitive` — tbachert ✅ · official ✅
 - `OtlpExporterTest::testOtlpUserAgentHeaderIdentifiesExporterLanguageAndVersion` — tbachert ✅ · official ✅
 - `OtlpExporterTest::testPerSignalEndpointWithoutPathSendsToRoot` — tbachert ✅ · official ✅
@@ -613,6 +648,7 @@ Footnotes are collected below the tables.
 - `OtlpExporterTest::testPerSignalOtlpHeadersApplyToLogs` — tbachert ✅ · official ✅
 - `OtlpExporterTest::testPerSignalOtlpHeadersApplyToMetrics` — tbachert ✅ · official ✅
 - `OtlpExporterTest::testPerSignalOtlpHeadersReplaceGenericHeaders` — tbachert ✅ · official ✅
+- `OtlpExporterTest::testPerSignalOtlpProtocolOverridesGenericProtocol` — tbachert ✅ · official ✅
 - `OtlpExporterTest::testSignalSpecificOtlpEndpointTakesPrecedenceOverGeneric` — tbachert ✅ · official ✅
 - `OtlpExporterTest::testTracesOtlpTimeoutEnvVarDropsExportWhenCollectorIsSlow` — tbachert ✅ · official ✅
 - `OtlpExporterTest::testUnrecognizedProtocolFallsBackToDefault` — tbachert ✅ · official ❌
@@ -620,13 +656,14 @@ Footnotes are collected below the tables.
 </details>
 
 <details>
-<summary>OTLP gRPC exporter (all signals) — 16 tests (12 env · 4 config)</summary>
+<summary>OTLP gRPC exporter (all signals) — 17 tests (13 env · 4 config)</summary>
 
 - `GrpcTest::testConfigFileGrpcExporterExportsLogs` — tbachert ✅ · official ✅
 - `GrpcTest::testConfigFileGrpcExporterExportsMetrics` — tbachert ✅ · official ✅
 - `GrpcTest::testConfigFileGrpcExporterExportsSpans` — tbachert ✅ · official ✅
 - `GrpcTest::testConfigFileInsecureGrpcExporter` — tbachert ✅ · official ✅
 - `GrpcTest::testEnvGrpcGzipCompressionIsApplied` — tbachert ✅ · official ✅
+- `GrpcTest::testEnvGrpcHttpsSchemeTakesPrecedenceOverInsecureEnvVar` — tbachert ✅ · official ✅
 - `GrpcTest::testEnvGrpcInsecureEnvVarDialsPlaintext` — tbachert ✅ · official ✅
 - `GrpcTest::testEnvGrpcProtocolExportsSpans` — tbachert ✅ · official ✅
 - `GrpcTest::testEnvGrpcProtocolSendsConfiguredHeadersAsMetadata` — tbachert ✅ · official ✅
@@ -642,8 +679,9 @@ Footnotes are collected below the tables.
 </details>
 
 <details>
-<summary>OTLP file exporter (newline-delimited JSON on disk) — 3 tests (0 env · 3 config)</summary>
+<summary>OTLP file exporter (newline-delimited JSON on disk) — 4 tests (0 env · 4 config)</summary>
 
+- `ConfigBasicTest::testOtlpFileExporterDefaultsToStdout` — tbachert ✅ · official ✅
 - `ConfigBasicTest::testOtlpFileExporterWritesNewlineDelimitedJson` — tbachert ✅ · official ✅
 - `ConfigLogRecordTest::testOtlpFileExporterWritesLogsToNewlineDelimitedJson` — tbachert ✅ · official ✅
 - `ConfigMetricReaderTest::testOtlpFileMetricExporterWritesNewlineDelimitedJson` — tbachert ✅ · official ✅
@@ -714,7 +752,7 @@ Footnotes are collected below the tables.
 | Config file basics: no-op SDK, format versioning, missing file, independent signals | – | ✅ 4/4 | – | ✅ 4/4 |
 | Component lists in configuration mode: provider `processors`/`readers` required and non-null; a null is not a valid value for an `array`-typed property | – | ✅ 11/11 | – | ⚠️ 10/11²⁴ |
 | ID generation (random) | – | ✅ 1/1 | – | ❌ 0/1²⁵ |
-| Variable substitution: `${}`, defaults, escaping, type coercion | – | ✅ 9/9 | – | ⚠️ 8/9²¹ |
+| Variable substitution: `${}`, defaults, escaping, type coercion | – | ✅ 14/14 | – | ⚠️ 13/14²¹ |
 | Environment variable precedence & ignore rules in config-file mode | – | ✅ 5/5 | – | ✅ 5/5 |
 | SDK self-observability disabled by default | – | ✅ 1/1 | – | ✅ 1/1 |
 
@@ -814,17 +852,22 @@ Footnotes are collected below the tables.
 </details>
 
 <details>
-<summary>Variable substitution: `${}`, defaults, escaping, type coercion — 9 tests (0 env · 9 config)</summary>
+<summary>Variable substitution: `${}`, defaults, escaping, type coercion — 14 tests (0 env · 14 config)</summary>
 
 - `ConfigSubstitutionTest::testDefaultValueIsUsedOnlyWhenVariableIsUnset` — tbachert ✅ · official ✅
+- `ConfigSubstitutionTest::testDefaultValueIsUsedWhenVariableIsEmpty` — tbachert ✅ · official ✅
 - `ConfigSubstitutionTest::testDoubleDollarEscapesSubstitution` — tbachert ✅ · official ✅
 - `ConfigSubstitutionTest::testEnvironmentValueCannotInjectYamlStructure` — tbachert ✅ · official ✅
+- `ConfigSubstitutionTest::testEscapedSubstitutionReferencesResolveToTheSpecTableOutputs` — tbachert ✅ · official ✅
 - `ConfigSubstitutionTest::testInvalidSubstitutionFailsInitialization` — tbachert ✅ · official ✅
+- `ConfigSubstitutionTest::testInvalidSubstitutionYieldsNoPartialResults` — tbachert ✅ · official ✅
 - `ConfigSubstitutionTest::testMultipleReferencesInOneString` — tbachert ✅ · official ✅
 - `ConfigSubstitutionTest::testPlainAndEnvPrefixedReferencesResolveToTheSameValue` — tbachert ✅ · official ✅
 - `ConfigSubstitutionTest::testSubstitutedBooleanIsCoercedForTypedNode` — tbachert ✅ · official ✅
 - `ConfigSubstitutionTest::testSubstitutedHexIntegerIsCoercedForTypedNode` — tbachert ✅ · official ❌
+- `ConfigSubstitutionTest::testSubstitutionIsNotAppliedToMappingKeys` — tbachert ✅ · official ✅
 - `ConfigSubstitutionTest::testSubstitutionIsNotRecursive` — tbachert ✅ · official ✅
+- `ConfigSubstitutionTest::testUndefinedVariableResolvesToEmptyValueAndNodeFallsBackToDefault` — tbachert ✅ · official ✅
 
 </details>
 

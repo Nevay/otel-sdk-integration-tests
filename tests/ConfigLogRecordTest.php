@@ -1,10 +1,20 @@
 <?php declare(strict_types=1);
 namespace Nevay\OTelTest;
 
+use Amp\Http\Server\DefaultErrorHandler;
+use Amp\Http\Server\Request;
+use Amp\Http\Server\RequestHandler\ClosureRequestHandler;
+use Amp\Http\Server\Response;
+use Amp\Http\Server\Router;
+use Amp\Http\Server\SocketHttpServer;
+use Amp\Socket\InternetAddress;
+use Opentelemetry\Proto\Collector\Logs\V1\ExportLogsServiceRequest;
+use Opentelemetry\Proto\Collector\Logs\V1\ExportLogsServiceResponse;
 use OpenTelemetry\API\Globals;
 use OpenTelemetry\API\Logs\LogRecord;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
+use Psr\Log\NullLogger;
 
 #[Group('spec')]
 #[Group('config-file'), Group('logs')]
@@ -79,6 +89,72 @@ final class ConfigLogRecordTest extends TestCase {
             ],
             $records[0][1]['body'],
         );
+    }
+
+    /*
+     * =========================================================================
+     * Exception attributes
+     * =========================================================================
+     */
+
+    /**
+     * "If an exception is recorded, the log record SHOULD contain the
+     * exception's attributes as defined in the common attribute dictionary …
+     * If a user provided value for any of these attributes exists it SHOULD be
+     * preferred."
+     *
+     * The record carries an exception and, at the same time, an explicit value
+     * for one of the exception attributes.
+     */
+    public function testLogRecordExceptionAttributesAreExportedAndUserSuppliedValuesWin(): void {
+        $this->runOTelConfig(
+            <<<'YAML'
+            file_format: "1.2"
+
+            logger_provider:
+              processors:
+                - batch:
+                    exporter:
+                      otlp_http:
+                        endpoint: ${env:OTEL_EXPORTER_OTLP_LOGS_ENDPOINT}
+            YAML,
+            static function (): void {
+                Globals::loggerProvider()
+                    ->getLogger('config-test')
+                    ->logRecordBuilder()
+                    ->setBody('exception-log')
+                    ->setSeverityNumber(17)
+                    ->setException(new \RuntimeException('sdk exception message'))
+                    ->setAttribute('exception.message', 'user supplied')
+                    ->setAttribute('user.attribute', 'kept')
+                    ->emit();
+            },
+        );
+
+        $values = [];
+        foreach ($this->path(
+            $this->logs[0],
+            '$.resourceLogs[*].scopeLogs[*].logRecords[?(@.body.stringValue == "exception-log")].attributes[*]',
+        ) as $attribute) {
+            $values[$attribute['key']] = $this->attributeValue($attribute['value'] ?? []);
+        }
+
+        /*
+         * The exception attributes of the common attribute dictionary are
+         * recorded. Only the presence of the stack trace is pinned down: its
+         * format is not specified.
+         */
+        self::assertArrayHasKey('exception.type', $values, 'Expected the exception type to be recorded.');
+        self::assertSame('RuntimeException', $values['exception.type']);
+
+        self::assertArrayHasKey('exception.stacktrace', $values, 'Expected the exception stack trace to be recorded.');
+        self::assertNotSame('', $values['exception.stacktrace']);
+
+        /* The user-supplied value for an exception attribute is preferred. */
+        self::assertArrayHasKey('exception.message', $values, 'Expected the exception message to be recorded.');
+        self::assertSame('user supplied', $values['exception.message']);
+
+        self::assertSame('kept', $values['user.attribute'] ?? null, 'Expected an unrelated user attribute to be kept.');
     }
 
     /*
@@ -162,6 +238,167 @@ final class ConfigLogRecordTest extends TestCase {
                 'a log record body string value',
             ),
         );
+    }
+
+    /*
+     * =========================================================================
+     * ForceFlush
+     * =========================================================================
+     */
+
+    /**
+     * "ForceFlush MUST invoke ForceFlush on all registered
+     * LogRecordProcessors", and a processor with an exporter "SHOULD try to
+     * call the exporter's Export with all LogRecords for which this was not
+     * already done".
+     *
+     * Two batch processors are registered on two different collectors, both
+     * with a schedule delay far beyond the runtime of the child, so an export
+     * that arrives before the child reports that its forceFlush() call has
+     * returned can only have been caused by that call. The first run is the
+     * control: without a flush, neither sink is reached while the process is
+     * running.
+     */
+    #[Group('async')]
+    public function testLoggerProviderForceFlushExportsFromEveryRegisteredProcessor(): void {
+        /* A second collector, so the two processors export to distinguishable sinks. */
+        $server = SocketHttpServer::createForDirectAccess(new NullLogger());
+        $router = new Router($server, new NullLogger(), new DefaultErrorHandler());
+        $secondSink = [];
+        $secondSinkTimes = [];
+
+        $router->addRoute('POST', 'v1/logs', new ClosureRequestHandler(function (Request $request) use (&$secondSink, &$secondSinkTimes): Response {
+            $secondSinkTimes[] = microtime(true);
+
+            return self::captureRequestBody($request, $secondSink[], ExportLogsServiceRequest::class, ExportLogsServiceResponse::class);
+        }));
+
+        $server->expose(new InternetAddress('127.0.0.1', 0));
+        $server->start($router, new DefaultErrorHandler());
+
+        try {
+            /** @noinspection HttpUrlsUsage */
+            $secondEndpoint = 'http://' . $server->getServers()[0]->getAddress()->toString() . '/v1/logs';
+
+            $config = <<<'YAML'
+            file_format: "1.2"
+
+            logger_provider:
+              processors:
+                - batch:
+                    schedule_delay: 60000
+                    exporter:
+                      otlp_http:
+                        endpoint: ${env:OTEL_EXPORTER_OTLP_LOGS_ENDPOINT}
+                - batch:
+                    schedule_delay: 60000
+                    exporter:
+                      otlp_http:
+                        endpoint: ${env:OTEL_TEST_SECOND_LOGS_ENDPOINT}
+            YAML;
+
+            // Run 1: control, no flush.
+            $output = $this->runOTelConfig(
+                $config,
+                static function (): void {
+                    $logger = Globals::loggerProvider()->getLogger('config-test');
+
+                    for ($i = 1; $i <= 3; ++$i) {
+                        $logger->emit(new LogRecord("flush-log-{$i}"));
+                    }
+
+                    /* Stay alive without flushing: no schedule may expire. */
+                    \Amp\delay(1);
+
+                    echo 'STILL-RUNNING ' . microtime(true);
+                },
+                'OTEL_TEST_SECOND_LOGS_ENDPOINT=' . $secondEndpoint,
+            );
+
+            self::assertSame(
+                1,
+                preg_match('/STILL-RUNNING (?<time>[0-9.]+)/', $output, $mark),
+                'The child process did not report a time at which it was still running.',
+            );
+            $beforeShutdown = (float) $mark['time'];
+
+            /*
+             * Both sinks are reachable, but only the shutdown flush reaches
+             * them: nothing was exported while the process was running.
+             */
+            self::assertNotEmpty($this->logs, 'Expected the control run to export to the first sink at shutdown.');
+            self::assertNotEmpty($secondSink, 'Expected the control run to export to the second sink at shutdown.');
+            self::assertGreaterThan(
+                $beforeShutdown,
+                min($this->requestTimes),
+                'Expected the control run to export to the first sink only after the process began to shut down.',
+            );
+            self::assertGreaterThan(
+                $beforeShutdown,
+                min($secondSinkTimes),
+                'Expected the control run to export to the second sink only after the process began to shut down.',
+            );
+
+            $firstSinkOffset = count($this->logs);
+            $firstArrivalOffset = count($this->requestTimes);
+            $secondSinkOffset = count($secondSink);
+
+            // Run 2: the same records, flushed through the provider.
+            $output = $this->runOTelConfig(
+                $config,
+                static function (): void {
+                    $logger = Globals::loggerProvider()->getLogger('config-test');
+
+                    for ($i = 1; $i <= 3; ++$i) {
+                        $logger->emit(new LogRecord("flush-log-{$i}"));
+                    }
+
+                    Globals::loggerProvider()->forceFlush();
+
+                    echo 'FLUSHED ' . microtime(true);
+                },
+                'OTEL_TEST_SECOND_LOGS_ENDPOINT=' . $secondEndpoint,
+            );
+
+            self::assertSame(
+                1,
+                preg_match('/FLUSHED (?<time>[0-9.]+)/', $output, $mark),
+                'The child process did not report the time its forceFlush() call returned.',
+            );
+            $flushedAt = (float) $mark['time'];
+
+            $firstSink = array_slice($this->logs, $firstSinkOffset);
+            $firstArrivals = array_slice($this->requestTimes, $firstArrivalOffset);
+            $secondFlush = array_slice($secondSink, $secondSinkOffset);
+            $secondArrivals = array_slice($secondSinkTimes, $secondSinkOffset);
+
+            self::assertCount(1, $firstSink, 'Expected the flush to export to the first registered processor.');
+            self::assertCount(1, $secondFlush, 'Expected the flush to export to the second registered processor.');
+
+            /*
+             * Both exports arrived while the child was still inside its
+             * forceFlush() call, ie they were caused by the flush and not by
+             * the shutdown that follows it.
+             */
+            self::assertLessThan(
+                $flushedAt,
+                $firstArrivals[0],
+                'Expected forceFlush() to export the queued records of the first processor before returning.',
+            );
+            self::assertLessThan(
+                $flushedAt,
+                $secondArrivals[0],
+                'Expected forceFlush() to export the queued records of the second processor before returning.',
+            );
+
+            $bodies = ['flush-log-1', 'flush-log-2', 'flush-log-3'];
+            $logRecords = '$.resourceLogs[*].scopeLogs[*].logRecords[*].body.stringValue';
+
+            self::assertSame($bodies, $this->path($firstSink[0], $logRecords), 'Expected every queued record of the first processor to be exported.');
+            self::assertSame($bodies, $this->path($secondFlush[0], $logRecords), 'Expected every queued record of the second processor to be exported.');
+        } finally {
+            $server->stop();
+        }
     }
 
     /*

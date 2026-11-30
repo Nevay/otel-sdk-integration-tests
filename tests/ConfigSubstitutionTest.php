@@ -52,6 +52,14 @@ final class ConfigSubstitutionTest extends TestCase {
             ->end();
     }
 
+    public static function emitSpanWithAttribute(): void {
+        Globals::tracerProvider()->getTracer('config-test')
+            ->spanBuilder('substitution-key')
+            ->setAttribute('kept', 'value')
+            ->startSpan()
+            ->end();
+    }
+
     public function testPlainAndEnvPrefixedReferencesResolveToTheSameValue(): void {
         $this->runOTelConfig(
             $this->configWithHeaderValues(['${SUBST_GREETING}', '${env:SUBST_GREETING}']),
@@ -87,6 +95,72 @@ final class ConfigSubstitutionTest extends TestCase {
         self::assertSame(['fallback'], $headers['subst-1']);
     }
 
+    public function testDefaultValueIsUsedWhenVariableIsEmpty(): void {
+        /*
+         * The DEFAULT-VALUE applies when the referenced variable is "null,
+         * empty, or undefined": a variable that is set to the empty string is
+         * indistinguishable from an unset one, so the fallback is used.
+         */
+        $this->runOTelConfig(
+            $this->configWithHeaderValues(['${SUBST_EMPTY_VARIABLE:-fallback}']),
+            self::emitSpan(...),
+            'SUBST_EMPTY_VARIABLE=',
+        );
+
+        self::assertNotEmpty($this->traces);
+
+        $headers = array_change_key_case($this->requestHeaders[0]);
+        self::assertSame(['fallback'], $headers['subst-0']);
+    }
+
+    public function testUndefinedVariableResolvesToEmptyValueAndNodeFallsBackToDefault(): void {
+        /*
+         * "If a referenced environment variable is not defined and does not
+         * have a DEFAULT-VALUE, it MUST be replaced with an empty value."
+         * The node is then present but null, and Create MUST use its
+         * nullBehavior or defaultBehavior: `disabled` defaults to false, so
+         * the SDK is built normally and the span is exported. The control
+         * assigns the node the value true, which degrades the SDK to a no-op.
+         */
+        $this->runOTelConfig(
+            <<<'YAML'
+            file_format: "1.2"
+
+            disabled: ${SUBST_UNDEFINED_VARIABLE}
+
+            tracer_provider:
+              processors:
+                - batch:
+                    exporter:
+                      otlp_http:
+                        endpoint: ${env:OTEL_EXPORTER_OTLP_TRACES_ENDPOINT}
+            YAML,
+            self::emitSpan(...),
+        );
+
+        self::assertNotEmpty($this->traces);
+
+        $this->traces = [];
+
+        $this->runOTelConfig(
+            <<<'YAML'
+            file_format: "1.2"
+
+            disabled: true
+
+            tracer_provider:
+              processors:
+                - batch:
+                    exporter:
+                      otlp_http:
+                        endpoint: ${env:OTEL_EXPORTER_OTLP_TRACES_ENDPOINT}
+            YAML,
+            self::emitSpan(...),
+        );
+
+        self::assertSame([], $this->traces);
+    }
+
     public function testDoubleDollarEscapesSubstitution(): void {
         $this->runOTelConfig(
             $this->configWithHeaderValues([
@@ -109,6 +183,50 @@ final class ConfigSubstitutionTest extends TestCase {
         self::assertSame(['${SUBST_SET}'], $headers['subst-0']);
         self::assertSame(['$actual'], $headers['subst-1']);
         self::assertSame(['a $ b'], $headers['subst-2']);
+    }
+
+    public function testEscapedSubstitutionReferencesResolveToTheSpecTableOutputs(): void {
+        /*
+         * The escape rows of the specification's substitution table. `$$` is
+         * replaced by a single `$`, and the text following the escape is
+         * matched against the substitution syntax independently: the resolved
+         * `$` is not considered, which is why the escaped reference in the
+         * second and third rows stays a literal reference while the one after
+         * the escape in the first row is resolved.
+         */
+        $this->runOTelConfig(
+            $this->configWithHeaderValues([
+                '$$${SUBST_SET_VARIABLE}',
+                '$${SUBST_SET_VARIABLE:-fallback}',
+                '$${SUBST_SET_VARIABLE:-${SUBST_SET_VARIABLE}}',
+                '${SUBST_UNDEFINED_VARIABLE:-$${SUBST_UNDEFINED_VARIABLE}}',
+            ]),
+            self::emitSpan(...),
+            'SUBST_SET_VARIABLE=actual',
+        );
+
+        self::assertNotEmpty($this->traces);
+
+        $headers = array_change_key_case($this->requestHeaders[0]);
+
+        /* `$$` becomes `$`, `${SUBST_SET_VARIABLE}` is replaced. */
+        self::assertSame(['$actual'], $headers['subst-0']);
+
+        /* `$$` becomes `$`, the rest does not match the substitution syntax. */
+        self::assertSame(['${SUBST_SET_VARIABLE:-fallback}'], $headers['subst-1']);
+
+        /*
+         * The escape leaves `{SUBST_SET_VARIABLE:-${SUBST_SET_VARIABLE}}`,
+         * whose inner reference is replaced.
+         */
+        self::assertSame(['${SUBST_SET_VARIABLE:-actual}'], $headers['subst-2']);
+
+        /*
+         * The escape is inside the DEFAULT-VALUE: the outer reference is
+         * closed by the inner `}`, so neither part matches the substitution
+         * syntax and the text is returned unchanged.
+         */
+        self::assertSame(['${SUBST_UNDEFINED_VARIABLE:-${SUBST_UNDEFINED_VARIABLE}}'], $headers['subst-3']);
     }
 
     public function testInvalidSubstitutionFailsInitialization(): void {
@@ -139,6 +257,108 @@ final class ConfigSubstitutionTest extends TestCase {
 
             self::assertSame([], $this->traces);
         }
+    }
+
+    public function testInvalidSubstitutionYieldsNoPartialResults(): void {
+        /*
+         * "When parsing a configuration file that contains a SUBSTITUTION-REF
+         * where GENERIC-SUBSTITUTION does not conform to the scheme's
+         * validation rules [...], the parser must return an empty result (no
+         * partial results are allowed) and an error describing the parse
+         * failure to the user." The invalid reference is confined to the
+         * tracer provider; the meter provider of the same document is fully
+         * valid, and must not be built either.
+         */
+        $this->runOTelConfigExpectingInitError(
+            <<<'YAML'
+            file_format: "1.2"
+
+            tracer_provider:
+              processors:
+                - batch:
+                    exporter:
+                      otlp_http:
+                        endpoint: ${env:OTEL_EXPORTER_OTLP_TRACES_ENDPOINT}
+                        headers:
+                          - name: invalid
+                            value: ${SUBST_SET_VARIABLE:?error}
+
+            meter_provider:
+              readers:
+                - periodic:
+                    exporter:
+                      otlp_http:
+                        endpoint: ${env:OTEL_EXPORTER_OTLP_METRICS_ENDPOINT}
+            YAML,
+            static function (): void {
+                Globals::tracerProvider()
+                    ->getTracer('config-test')
+                    ->spanBuilder('no-partial-results')
+                    ->startSpan()
+                    ->end();
+
+                Globals::meterProvider()
+                    ->getMeter('config-test')
+                    ->createCounter('no_partial_results')
+                    ->add(1);
+            },
+            'SUBST_SET_VARIABLE=actual',
+        );
+
+        self::assertSame([], $this->traces);
+        self::assertSame([], $this->metrics);
+    }
+
+    public function testSubstitutionIsNotAppliedToMappingKeys(): void {
+        /*
+         * "Environment variable substitution MUST only apply to scalar values.
+         * Mapping keys are not candidates for substitution." The reference in
+         * the key position is left as the literal key `${SUBST_KEY}`, which is
+         * not a property of the tracer provider, so the document is rejected.
+         * The identical document that spells out the key the variable would
+         * have expanded to is valid, and its limit takes effect.
+         */
+        $this->runOTelConfigExpectingInitError(
+            <<<'YAML'
+            file_format: "1.2"
+
+            tracer_provider:
+              ${SUBST_KEY}:
+                attribute_count_limit: 0
+
+              processors:
+                - batch:
+                    exporter:
+                      otlp_http:
+                        endpoint: ${env:OTEL_EXPORTER_OTLP_TRACES_ENDPOINT}
+            YAML,
+            self::emitSpanWithAttribute(...),
+            'SUBST_KEY=limits',
+        );
+
+        self::assertSame([], $this->traces);
+
+        $this->traces = [];
+
+        $this->runOTelConfig(
+            <<<'YAML'
+            file_format: "1.2"
+
+            tracer_provider:
+              limits:
+                attribute_count_limit: 0
+
+              processors:
+                - batch:
+                    exporter:
+                      otlp_http:
+                        endpoint: ${env:OTEL_EXPORTER_OTLP_TRACES_ENDPOINT}
+            YAML,
+            self::emitSpanWithAttribute(...),
+        );
+
+        self::assertSpanNames(['substitution-key']);
+        self::assertSame([], $this->spanAttributes('substitution-key'));
     }
 
     public function testSubstitutionIsNotRecursive(): void {

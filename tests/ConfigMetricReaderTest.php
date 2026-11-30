@@ -13,6 +13,16 @@ use function Amp\delay;
 final class ConfigMetricReaderTest extends TestCase {
     use OTelEndpointTrait;
 
+    /**
+     * Seconds a child process stays alive after the point under test.
+     *
+     * The parent only resumes once the child has exited, so the age of a
+     * captured export request tells the two apart: an export that arrived
+     * while the child was still running predates its exit by more than this
+     * period, one produced by the shutdown flush does not.
+     */
+    private const CHILD_LIFETIME_AFTER_TRIGGER = 2;
+
     /*
      * =========================================================================
      * Metric reader & exemplars
@@ -727,6 +737,128 @@ final class ConfigMetricReaderTest extends TestCase {
             (int) $last['timeUnixNano'],
             (int) $first['startTimeUnixNano'],
         );
+    }
+
+    /*
+     * An asynchronous counter is a cumulative source: its callback reports the
+     * total observed so far. Under a delta temporality preference the reader
+     * MUST still export the difference to the value it exported in the previous
+     * collection, and the interval of a delta point starts where the previous
+     * collection ended - only the first interval reaches back to the start of
+     * the process (metrics/sdk.md:1463-1472, with the interval rule at
+     * :885-888).
+     *
+     * The collections are driven by MeterProvider::forceFlush() against a 60 s
+     * reader interval, so their number does not depend on how often the reader
+     * happens to fire on its own.
+     */
+    public function testAsyncCounterUnderDeltaTemporalityExportsChainedDeltas(): void
+    {
+        $output = $this->runOTelConfig(
+            <<<'YAML'
+            file_format: "1.2"
+
+            meter_provider:
+              readers:
+                - periodic:
+                    interval: 60000
+                    exporter:
+                      otlp_http:
+                        endpoint: ${OTEL_EXPORTER_OTLP_METRICS_ENDPOINT}
+                        temporality_preference: delta
+            YAML,
+            static function (): void {
+                $counter = Globals::meterProvider()
+                    ->getMeter('temporality-test')
+                    ->createObservableCounter('async.delta.counter', 'requests');
+
+                /*
+                 * A monotonic source: the callback reports 10, 20, 30, ... and
+                 * runs once per collection.
+                 */
+                $counter->observe(
+                    static function (ObserverInterface $observer): void {
+                        static $value = 0;
+                        $value += 10;
+                        $observer->observe($value);
+                    },
+                );
+
+                for ($cycle = 0; $cycle < 4; $cycle++) {
+                    Globals::meterProvider()->forceFlush();
+
+                    delay(0.05);
+                }
+
+                echo 'done';
+            },
+        );
+
+        self::assertSame('done', $output);
+
+        $points = [];
+
+        foreach ($this->metrics as $payload) {
+            foreach ($this->dataPoints($payload, 'async.delta.counter') as $point) {
+                $points[] = $point;
+            }
+        }
+
+        $points = $this->sortByCollectionTime($points);
+
+        self::assertGreaterThanOrEqual(
+            3,
+            count($points),
+            'Expected the observable counter to be exported by multiple collection cycles.',
+        );
+
+        $metric = $this->metric($this->lastMetricExport(), 'async.delta.counter');
+
+        self::assertSame(
+            AggregationTemporality::AGGREGATION_TEMPORALITY_DELTA,
+            $metric['sum']['aggregationTemporality'],
+        );
+
+        /*
+         * The source is cumulative (10, 20, 30, ...), so exporting the source
+         * values would be visible here: every collection must report the
+         * increment of 10 instead.
+         */
+        foreach ($points as $index => $point) {
+            self::assertSame(
+                '10',
+                $point['asInt'],
+                sprintf(
+                    'Collection %d exported the cumulative observed value instead of a delta.',
+                    $index + 1,
+                ),
+            );
+        }
+
+        /*
+         * The first delta interval reaches back to before the first
+         * collection; there is no earlier collection to chain to.
+         */
+        self::assertLessThan(
+            (int) $points[0]['timeUnixNano'],
+            (int) $points[0]['startTimeUnixNano'],
+            'The first delta interval must start before its own collection.',
+        );
+
+        /*
+         * Every later interval starts exactly at the collection time of the
+         * previous one.
+         */
+        for ($index = 1; $index < count($points); $index++) {
+            self::assertSame(
+                (string) $points[$index - 1]['timeUnixNano'],
+                (string) $points[$index]['startTimeUnixNano'],
+                sprintf(
+                    'The interval of data point %d does not start at the previous collection.',
+                    $index + 1,
+                ),
+            );
+        }
     }
 
     #[Group('aggregation')]
@@ -1843,5 +1975,98 @@ final class ConfigMetricReaderTest extends TestCase {
          * ...and four data points need at least two requests per collection.
          */
         self::assertGreaterThanOrEqual(2, count($this->metrics));
+    }
+
+    /*
+     * =========================================================================
+     * Force flush
+     * =========================================================================
+     */
+
+    /*
+     * "ForceFlush MUST invoke ForceFlush on all registered MetricReaders"
+     * (metrics/sdk.md:244-246), and a reader's ForceFlush "MUST collect and
+     * export all metrics" (metrics/sdk.md:1639-1644). With a 60 s interval no
+     * collection happens on its own during the run, so an export that arrives
+     * while the child is still running can only have been produced by the
+     * flush; the control run must export nothing until the process exits.
+     */
+    public function testMeterProviderForceFlushExportsThroughRegisteredReaders(): void
+    {
+        $config = <<<'YAML'
+        file_format: "1.2"
+
+        meter_provider:
+          readers:
+            - periodic:
+                interval: 60000
+                exporter:
+                  otlp_http:
+                    endpoint: ${OTEL_EXPORTER_OTLP_METRICS_ENDPOINT}
+        YAML;
+
+        $this->runOTelConfig(
+            $config,
+            static function (): void {
+                Globals::meterProvider()
+                    ->getMeter('force-flush-test')
+                    ->createCounter('force.flush.counter')
+                    ->add(1);
+
+                Globals::meterProvider()->forceFlush();
+
+                delay(self::CHILD_LIFETIME_AFTER_TRIGGER);
+
+                echo 'done';
+            },
+        );
+
+        self::assertNotEmpty(
+            $this->metrics,
+            'ForceFlush did not export through the registered metric reader.',
+        );
+
+        /*
+         * The earliest captured request arrived while the child was still
+         * alive, which the 60 s interval rules out for the reader's own
+         * schedule.
+         */
+        self::assertGreaterThan(
+            self::CHILD_LIFETIME_AFTER_TRIGGER / 2,
+            microtime(true) - min($this->requestTimes),
+            'ForceFlush did not export while the child process was still running.',
+        );
+
+        /*
+         * The control: the same run without the flush. Captures are reset,
+         * because they are not reset between runs of one test method.
+         */
+        $this->metrics = [];
+        $this->requestTimes = [];
+
+        $this->runOTelConfig(
+            $config,
+            static function (): void {
+                Globals::meterProvider()
+                    ->getMeter('force-flush-test')
+                    ->createCounter('force.flush.counter')
+                    ->add(1);
+
+                delay(self::CHILD_LIFETIME_AFTER_TRIGGER);
+
+                echo 'done';
+            },
+        );
+
+        self::assertNotEmpty(
+            $this->metrics,
+            'Expected the reader to export at process exit.',
+        );
+
+        self::assertLessThan(
+            self::CHILD_LIFETIME_AFTER_TRIGGER / 2,
+            microtime(true) - min($this->requestTimes),
+            'The control run exported before the child process exited.',
+        );
     }
 }

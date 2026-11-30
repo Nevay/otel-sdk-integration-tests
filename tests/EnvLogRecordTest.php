@@ -97,6 +97,79 @@ final class EnvLogRecordTest extends TestCase {
         self::assertCount(1, $this->logsInExport($this->logs[2]));
     }
 
+    /**
+     * "maxExportBatchSize - the maximum batch size of every export. It must
+     * be smaller or equal to maxQueueSize. The default value is 512."
+     *
+     * No batch size is configured here, and OTEL_BLRP_SCHEDULE_DELAY is set
+     * far beyond the runtime of the child, so an export that arrives while
+     * the process is still running can only have been triggered by a full
+     * export batch - which therefore reveals the default batch size. The
+     * child marks the moment at which it is still running: an export that
+     * arrived before that mark was not the shutdown flush.
+     */
+    #[Group('async')]
+    public function testBlrpDefaultMaxExportBatchSizeExportsAFullBatchBeforeShutdown(): void {
+        $output = $this->runOTel(
+            static function (): void {
+                $logger = Globals::loggerProvider()->getLogger('test');
+
+                for ($i = 1; $i <= 600; ++$i) {
+                    $logger->emit(new LogRecord("batch-{$i}"));
+                }
+
+                /*
+                 * Stay alive after emitting: the batch-size-triggered export
+                 * is dispatched asynchronously, so give it time to reach the
+                 * collector. The mark is taken while the process is still
+                 * running, ie before any shutdown flush could have happened.
+                 */
+                \Amp\delay(2);
+
+                echo 'STILL-RUNNING ' . microtime(true);
+            },
+            'OTEL_BLRP_SCHEDULE_DELAY=60000',
+        );
+
+        self::assertSame(
+            1,
+            preg_match('/STILL-RUNNING (?<time>[0-9.]+)/', $output, $mark),
+            'The child process did not report a time at which it was still running.',
+        );
+        $stillRunning = (float) $mark['time'];
+
+        self::assertNotEmpty($this->logs, 'Expected an export before the child stopped running.');
+
+        /*
+         * The first export arrived while the process was still running, so it
+         * was triggered by the export batch becoming full rather than by the
+         * shutdown flush.
+         */
+        self::assertLessThan(
+            $stillRunning,
+            $this->requestTimes[0],
+            'Expected an export that was triggered by the batch size while the process was still running.',
+        );
+
+        self::assertCount(
+            512,
+            $this->logsInExport($this->logs[0]),
+            'Expected the batch-size-triggered export to carry the default batch size of 512 log records.',
+        );
+
+        /* Nothing is lost: the remainder is exported by the shutdown flush. */
+        self::assertSame(
+            600,
+            array_sum(
+                array_map(
+                    fn(string $payload): int => count($this->logsInExport($payload)),
+                    $this->logs,
+                ),
+            ),
+            'Expected all 600 emitted log records to be exported.',
+        );
+    }
+
     public function testBlrpMaxQueueSize(): void {
         $this->runOTel(
             static function (): void {
@@ -220,6 +293,70 @@ final class EnvLogRecordTest extends TestCase {
      * Log details
      * =========================================================================
      */
+
+    /**
+     * "If Observed Timestamp is not explicitly set by the component which
+     * observes the log record it MUST be set to the current time by the SDK."
+     *
+     * The record is emitted without a timestamp and without an observed
+     * timestamp. The child marks the moment just before the emit, so the
+     * observed timestamp the SDK filled in must lie between that mark and the
+     * arrival of the export it triggered.
+     */
+    public function testObservedTimestampIsSetByTheSdkWhenUnspecified(): void {
+        $output = $this->runOTel(
+            static function (): void {
+                echo 'BEFORE-EMIT ' . microtime(true) . "\n";
+
+                Globals::loggerProvider()
+                    ->getLogger('test')
+                    ->logRecordBuilder()
+                    ->setBody('observed-timestamp')
+                    ->emit();
+            },
+        );
+
+        self::assertSame(
+            1,
+            preg_match('/BEFORE-EMIT (?<time>[0-9.]+)/', $output, $mark),
+            'The child process did not report the time before it emitted the log record.',
+        );
+
+        self::assertNotEmpty($this->logs, 'Expected the emitted log record to be exported.');
+
+        $record = $this->pathFirst(
+            $this->logs[0],
+            '$.resourceLogs[*].scopeLogs[*].logRecords[?(@.body.stringValue == "observed-timestamp")]',
+            'the log record emitted without a timestamp',
+        );
+
+        self::assertArrayHasKey(
+            'observedTimeUnixNano',
+            $record,
+            'Expected the SDK to set the observed timestamp on a record that was emitted without one.',
+        );
+
+        $observed = (int) $record['observedTimeUnixNano'];
+
+        self::assertGreaterThanOrEqual(
+            (int) ($mark['time'] * 1000000000),
+            $observed,
+            'Expected the observed timestamp to be the time at which the record was observed, not a time before the emit.',
+        );
+
+        self::assertLessThanOrEqual(
+            (int) ($this->requestTimes[0] * 1000000000),
+            $observed,
+            'Expected the observed timestamp to be set when the record was observed, not when it was exported.',
+        );
+
+        /*
+         * Only the observed timestamp was filled in: the record's own
+         * timestamp was never set. (proto3 JSON omits zero-valued scalars,
+         * so an unset timestamp is either absent or zero.)
+         */
+        self::assertSame(0, (int) ($record['timeUnixNano'] ?? 0));
+    }
 
     public function testLogSeverityNumberAndTextAreExported(): void {
         $this->runOTel(

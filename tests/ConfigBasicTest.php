@@ -3,10 +3,13 @@ namespace Nevay\OTelTest;
 
 use OpenTelemetry\API\Globals;
 use OpenTelemetry\API\Logs\LogRecord;
+use OpenTelemetry\API\Trace\Span;
 use OpenTelemetry\API\Trace\SpanContext;
 use OpenTelemetry\API\Trace\SpanKind;
 use OpenTelemetry\API\Trace\StatusCode;
 use OpenTelemetry\API\Trace\TraceFlags;
+use OpenTelemetry\API\Trace\TraceState;
+use OpenTelemetry\Context\Context;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
@@ -14,6 +17,16 @@ use PHPUnit\Framework\TestCase;
 #[Group('config-file')]
 final class ConfigBasicTest extends TestCase {
     use OTelEndpointTrait;
+
+    /**
+     * Seconds a child process stays alive after the point under test.
+     *
+     * The parent only resumes once the child has exited, so the age of a
+     * captured export request tells the two apart: an export that arrived
+     * while the child was still running predates its exit by more than this
+     * period, one produced by the shutdown flush does not.
+     */
+    private const CHILD_LIFETIME_AFTER_TRIGGER = 2;
 
     /*
      * =========================================================================
@@ -982,5 +995,422 @@ final class ConfigBasicTest extends TestCase {
                 '$.resourceSpans[*].resource.attributes[?(@.key == "env.leak")].value.*',
             ),
         );
+    }
+
+    /*
+     * =========================================================================
+     * Trace provider and span processor lifecycle
+     * =========================================================================
+     *
+     * When a batch processor is configured with a schedule delay far beyond
+     * the lifetime of the child process, the only exports that can arrive are
+     * the ones some other trigger produced: the queue reaching
+     * maxExportBatchSize, ForceFlush, or Shutdown. The child additionally
+     * stays alive for CHILD_LIFETIME_AFTER_TRIGGER seconds after that point,
+     * which separates an export produced while the process was still running
+     * from the one its shutdown flush produces at exit.
+     */
+
+    #[Group('traces')]
+    public function testDefaultMaxExportBatchSizeTriggersExport(): void
+    {
+        /*
+         * "The queue contains maxExportBatchSize or more spans" is one of the
+         * triggers a batch processor SHOULD export on (trace/sdk.md:1148-1156),
+         * and maxExportBatchSize defaults to 512
+         * (configuration/sdk-environment-variables.md:162). Nothing is
+         * configured here but a schedule delay far longer than the run, so the
+         * only export that can reach the collector before the process exits is
+         * the one the queue size triggered.
+         */
+        $this->runOTelConfig(
+            <<<'YAML'
+            file_format: "1.2"
+
+            tracer_provider:
+              processors:
+                - batch:
+                    schedule_delay: 60000
+                    exporter:
+                      otlp_http:
+                        endpoint: ${env:OTEL_EXPORTER_OTLP_TRACES_ENDPOINT}
+            YAML,
+            static function (): void {
+                $tracer = Globals::tracerProvider()->getTracer('config-test');
+
+                for ($i = 1; $i <= 600; ++$i) {
+                    $tracer->spanBuilder("batch-{$i}")
+                        ->startSpan()
+                        ->end();
+                }
+
+                \Amp\delay(self::CHILD_LIFETIME_AFTER_TRIGGER);
+            },
+        );
+
+        $batchSizes = array_map(
+            fn (string $payload): int => count($this->spansInExport($payload)),
+            $this->traces,
+        );
+
+        /*
+         * All 600 spans arrived; the queue reached the default batch size of
+         * 512, which produced an export of exactly that many spans.
+         */
+        self::assertSame(600, array_sum($batchSizes));
+
+        $index = array_search(512, $batchSizes, true);
+
+        self::assertNotFalse(
+            $index,
+            sprintf(
+                'Expected an export of exactly the default maxExportBatchSize (512), got batches of %s.',
+                implode(', ', $batchSizes),
+            ),
+        );
+
+        /*
+         * That export arrived while the process was still running: the child
+         * stayed alive for CHILD_LIFETIME_AFTER_TRIGGER seconds after the
+         * queue reached the batch size, so the request must predate the
+         * parent's observation by more than half of that.
+         */
+        self::assertGreaterThan(
+            self::CHILD_LIFETIME_AFTER_TRIGGER / 2,
+            microtime(true) - $this->requestTimes[$index],
+            'The full batch was not exported while the child process was still running.',
+        );
+
+        /*
+         * The remainder is not exported eagerly; it reaches the collector with
+         * the shutdown flush at process exit.
+         */
+        $remaining = array_values(array_filter(
+            $batchSizes,
+            static fn (int $size): bool => $size !== 512,
+        ));
+
+        self::assertSame([88], $remaining);
+
+        $index = array_search(88, $batchSizes, true);
+
+        self::assertLessThan(
+            self::CHILD_LIFETIME_AFTER_TRIGGER / 2,
+            microtime(true) - $this->requestTimes[$index],
+            'The remaining spans were exported before the child process exited.',
+        );
+    }
+
+    #[Group('traces')]
+    public function testForceFlushExportsQueuedSpansBeforeShutdown(): void
+    {
+        /*
+         * "ForceFlush MUST invoke ForceFlush on all registered
+         * SpanProcessors" (trace/sdk.md:191), and a processor's ForceFlush
+         * "SHOULD try to call the exporter's Export with all spans for which
+         * this was not already done" (trace/sdk.md:1101-1103). With a 60 s
+         * schedule delay, an export that arrives while the process is still
+         * running can only have been produced by the flush.
+         */
+        $config = <<<'YAML'
+        file_format: "1.2"
+
+        tracer_provider:
+          processors:
+            - batch:
+                schedule_delay: 60000
+                exporter:
+                  otlp_http:
+                    endpoint: ${env:OTEL_EXPORTER_OTLP_TRACES_ENDPOINT}
+        YAML;
+
+        $this->runOTelConfig(
+            $config,
+            static function (): void {
+                Globals::tracerProvider()->getTracer('config-test')
+                    ->spanBuilder('force-flush')
+                    ->startSpan()
+                    ->end();
+
+                Globals::tracerProvider()->forceFlush();
+
+                \Amp\delay(self::CHILD_LIFETIME_AFTER_TRIGGER);
+            },
+        );
+
+        self::assertCount(1, $this->traces);
+        self::assertSame(['force-flush'], $this->spanNames($this->traces[0]));
+
+        self::assertGreaterThan(
+            self::CHILD_LIFETIME_AFTER_TRIGGER / 2,
+            microtime(true) - $this->requestTimes[0],
+            'ForceFlush did not export the queued span while the child process was still running.',
+        );
+
+        /*
+         * The control: the same run without the flush must export nothing
+         * until the process exits. Without it, "the export arrived" would say
+         * nothing about ForceFlush.
+         */
+        $this->runOTelConfig(
+            $config,
+            static function (): void {
+                Globals::tracerProvider()->getTracer('config-test')
+                    ->spanBuilder('force-flush')
+                    ->startSpan()
+                    ->end();
+
+                \Amp\delay(self::CHILD_LIFETIME_AFTER_TRIGGER);
+            },
+        );
+
+        self::assertCount(2, $this->traces);
+        self::assertSame(['force-flush'], $this->spanNames($this->traces[1]));
+
+        self::assertLessThan(
+            self::CHILD_LIFETIME_AFTER_TRIGGER / 2,
+            microtime(true) - $this->requestTimes[1],
+            'The control run exported before the child process exited.',
+        );
+    }
+
+    #[Group('traces')]
+    public function testShutdownExportsQueuedSpans(): void
+    {
+        /*
+         * "Shutdown MUST include the effects of ForceFlush"
+         * (trace/sdk.md:1085), which the provider implements by shutting down
+         * its internal processors (trace/sdk.md:174). As with the ForceFlush
+         * control above, the 60 s schedule delay rules out any other trigger:
+         * the queued span can only reach the collector through the shutdown.
+         */
+        $this->runOTelConfig(
+            <<<'YAML'
+            file_format: "1.2"
+
+            tracer_provider:
+              processors:
+                - batch:
+                    schedule_delay: 60000
+                    exporter:
+                      otlp_http:
+                        endpoint: ${env:OTEL_EXPORTER_OTLP_TRACES_ENDPOINT}
+            YAML,
+            static function (): void {
+                Globals::tracerProvider()->getTracer('config-test')
+                    ->spanBuilder('shutdown-flush')
+                    ->startSpan()
+                    ->end();
+
+                Globals::tracerProvider()->shutdown();
+
+                \Amp\delay(self::CHILD_LIFETIME_AFTER_TRIGGER);
+            },
+        );
+
+        self::assertCount(1, $this->traces);
+        self::assertSame(['shutdown-flush'], $this->spanNames($this->traces[0]));
+
+        /*
+         * The span was exported by the explicit shutdown, not by whatever the
+         * process does at exit: the request arrived while the child was still
+         * running.
+         */
+        self::assertGreaterThan(
+            self::CHILD_LIFETIME_AFTER_TRIGGER / 2,
+            microtime(true) - $this->requestTimes[0],
+            'Shutdown did not export the queued span while the child process was still running.',
+        );
+    }
+
+    #[Group('traces')]
+    public function testInstrumentationScopeIdentityIsExported(): void
+    {
+        /*
+         * getTracer() accepts a name, version, schema URL and scope
+         * attributes (trace/api.md:135-140), and "the input provided by the
+         * user MUST be used to create an InstrumentationScope instance which
+         * is stored on the created Tracer" (trace/sdk.md:105-107). The scope
+         * identity therefore has to appear in the exported telemetry.
+         */
+        $this->runOTelConfig(
+            <<<'YAML'
+            file_format: "1.2"
+
+            tracer_provider:
+              processors:
+                - batch:
+                    exporter:
+                      otlp_http:
+                        endpoint: ${env:OTEL_EXPORTER_OTLP_TRACES_ENDPOINT}
+            YAML,
+            static function (): void {
+                Globals::tracerProvider()
+                    ->getTracer(
+                        'scope-tracer',
+                        '1.2.3',
+                        'https://example.test/schema',
+                        ['scope.attr' => 'scope-value'],
+                    )
+                    ->spanBuilder('scope-span')
+                    ->startSpan()
+                    ->end();
+            },
+        );
+
+        self::assertCount(1, $this->traces);
+
+        $scope = $this->pathFirst(
+            $this->traces[0],
+            '$.resourceSpans[*].scopeSpans[*].scope',
+            'the instrumentation scope of the exported span',
+        );
+
+        self::assertSame('scope-tracer', $scope['name'] ?? null);
+        self::assertSame('1.2.3', $scope['version'] ?? null);
+
+        self::assertSame(
+            'https://example.test/schema',
+            $this->pathFirst(
+                $this->traces[0],
+                '$.resourceSpans[*].scopeSpans[*].schemaUrl',
+                'the instrumentation scope schema URL',
+            ),
+        );
+
+        self::assertSame(
+            ['scope-value'],
+            $this->path(
+                $this->traces[0],
+                '$.resourceSpans[*].scopeSpans[*].scope.attributes[?(@.key == "scope.attr")].value.stringValue',
+            ),
+        );
+
+        self::assertSame(['scope-span'], $this->spanNames($this->traces[0]));
+    }
+
+    #[Group('traces')]
+    public function testChildSpanInheritsParentTraceState(): void
+    {
+        /*
+         * "the child span MUST inherit all TraceState values of its parent by
+         * default" (trace/api.md:421-422). A two-member tracestate is injected
+         * with a remote parent; both members must reach the exported child
+         * span.
+         */
+        $this->runOTelConfig(
+            <<<'YAML'
+            file_format: "1.2"
+
+            tracer_provider:
+              processors:
+                - batch:
+                    exporter:
+                      otlp_http:
+                        endpoint: ${env:OTEL_EXPORTER_OTLP_TRACES_ENDPOINT}
+            YAML,
+            static function (): void {
+                $remoteParent = SpanContext::createFromRemoteParent(
+                    '4d7e1c1f9b2a4c3d8e6f0a1b2c3d4e5f',
+                    '1234567890abcdef',
+                    TraceFlags::SAMPLED,
+                    new TraceState('first=one,second=two'),
+                );
+
+                $tracer = Globals::tracerProvider()->getTracer('config-test');
+
+                $parent = $tracer
+                    ->spanBuilder('tracestate-parent')
+                    ->setParent(Context::getCurrent()->withContextValue(Span::wrap($remoteParent)))
+                    ->startSpan();
+
+                $child = $tracer
+                    ->spanBuilder('tracestate-child')
+                    ->setParent($parent->storeInContext(Context::getCurrent()))
+                    ->startSpan();
+
+                $child->end();
+                $parent->end();
+            },
+        );
+
+        $traceState = (string) $this->pathFirst(
+            $this->combinedTracePayload(),
+            '$.resourceSpans[*].scopeSpans[*].spans[?(@.name == "tracestate-child")].traceState',
+            'the tracestate of the child span',
+        );
+
+        $members = [];
+        foreach (explode(',', $traceState) as $member) {
+            [$key, $value] = explode('=', $member, 2);
+            $members[$key] = $value;
+        }
+
+        self::assertSame(
+            ['first' => 'one', 'second' => 'two'],
+            $members,
+            'The child span did not inherit the tracestate of its parent.',
+        );
+    }
+
+    #[Group('traces')]
+    public function testOtlpFileExporterDefaultsToStdout(): void
+    {
+        /*
+         * The file exporter's output stream defaults to stdout
+         * (protocol/file-exporter.md:52-54, "Configure output stream ... Default:
+         * stdout"). Without an output_stream key, the newline-delimited JSON
+         * record must appear on the child's stdout.
+         */
+        $output = $this->runOTelConfig(
+            <<<'YAML'
+            file_format: "1.2"
+
+            tracer_provider:
+              processors:
+                - batch:
+                    exporter:
+                      otlp_file/development:
+            YAML,
+            static function (): void {
+                Globals::tracerProvider()->getTracer('config-test')
+                    ->spanBuilder('file-stdout')
+                    ->startSpan()
+                    ->end();
+            },
+        );
+
+        $lines = array_values(array_filter(
+            explode("\n", $output),
+            static fn (string $line): bool => trim($line) !== '',
+        ));
+
+        self::assertNotEmpty(
+            $lines,
+            'The file exporter wrote nothing to the child process stdout.',
+        );
+
+        $spanNames = [];
+
+        foreach ($lines as $line) {
+            /*
+             * Each line is a standalone JSON record (jsonlines); json_decode
+             * doubles as the well-formedness check.
+             */
+            json_decode($line, true, 512, JSON_THROW_ON_ERROR);
+
+            $spanNames = [
+                ...$spanNames,
+                ...$this->path($line, '$.resourceSpans[*].scopeSpans[*].spans[*].name'),
+            ];
+        }
+
+        self::assertContains('file-stdout', $spanNames);
+
+        /*
+         * Nothing went to the OTLP HTTP collector: the configured exporter is
+         * the file exporter.
+         */
+        self::assertSame([], $this->traces);
     }
 }

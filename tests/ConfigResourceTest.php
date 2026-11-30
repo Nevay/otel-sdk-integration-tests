@@ -858,6 +858,267 @@ final class ConfigResourceTest extends TestCase {
     }
 
     #[Group('resource')]
+    public function testResourceAttributesWithDuplicateKeyAreExportedOnce(): void {
+        /*
+         * "Implementation MUST by default enforce that the exported attribute
+         * collections contain only unique keys." (common/README.md)
+         *
+         * The configuration repeats a key; the export must carry the attribute
+         * exactly once, not twice.
+         */
+        $this->runOTelConfig(
+            <<<'YAML'
+            file_format: "1.2"
+
+            resource:
+              attributes:
+                - name: custom.attribute
+                  value: first
+                - name: custom.attribute
+                  value: second
+
+            tracer_provider:
+              processors:
+                - batch:
+                    exporter:
+                      otlp_http:
+                        endpoint: ${env:OTEL_EXPORTER_OTLP_TRACES_ENDPOINT}
+            YAML,
+            static function (): void {
+                Globals::tracerProvider()
+                    ->getTracer('test')
+                    ->spanBuilder('resource-duplicate-key')
+                    ->startSpan()
+                    ->end();
+            },
+        );
+
+        self::assertNotEmpty($this->traces);
+
+        $keys = $this->path(
+            $this->traces[0],
+            '$.resourceSpans[*].resource.attributes[*].key',
+        );
+
+        self::assertCount(1, array_filter($keys, static fn(string $key): bool => $key === 'custom.attribute'));
+
+        $values = $this->path(
+            $this->traces[0],
+            '$.resourceSpans[*].resource.attributes[?(@.key == "custom.attribute")].value.stringValue',
+        );
+
+        self::assertCount(1, $values);
+    }
+
+    #[Group('resource')]
+    public function testResourceAttributesAreExemptFromAttributeValueLengthLimit(): void {
+        /*
+         * "Resource attributes SHOULD be exempt from the limits described
+         * above" (common/README.md), i.e. the tracer provider's
+         * attribute_value_length_limit does not apply to them. The span
+         * attribute in the same run is the control that the limit is in
+         * effect.
+         */
+        $this->runOTelConfig(
+            <<<'YAML'
+            file_format: "1.2"
+
+            tracer_provider:
+              limits:
+                attribute_value_length_limit: 5
+
+              processors:
+                - batch:
+                    exporter:
+                      otlp_http:
+                        endpoint: ${env:OTEL_EXPORTER_OTLP_TRACES_ENDPOINT}
+
+            resource:
+              attributes:
+                - name: service.name
+                  value: resource-attribute-value-length-limit-exemption-check-0123456789
+                - name: custom.long_attribute
+                  value: resource-attribute-value-length-limit-exemption-check-0123456789
+            YAML,
+            static function (): void {
+                Globals::tracerProvider()
+                    ->getTracer('test')
+                    ->spanBuilder('resource-length-limit')
+                    ->setAttribute('span.attribute', 'span-attribute-value-length-limit-control-0123456789')
+                    ->startSpan()
+                    ->end();
+            },
+        );
+
+        self::assertNotEmpty($this->traces);
+
+        $long = 'resource-attribute-value-length-limit-exemption-check-0123456789';
+
+        self::assertSame(
+            $long,
+            $this->resourceAttribute($this->traces[0], 'service.name'),
+        );
+
+        self::assertSame(
+            $long,
+            $this->resourceAttribute($this->traces[0], 'custom.long_attribute'),
+        );
+
+        /*
+         * Control: the same limit truncates the string value of a span
+         * attribute to its first 5 characters.
+         */
+        self::assertSame(
+            'span-',
+            $this->spanAttribute('resource-length-limit', 'span.attribute'),
+        );
+    }
+
+    #[Group('resource')]
+    public function testConfiguredResourceAttributesOverrideDetectorAttributes(): void {
+        /*
+         * "The resulting resource MUST have all attributes that are on any of
+         * the two input resources. If a key exists on both the old and
+         * updating resource, the value of the updating resource MUST be picked
+         * (even if the updated value is empty)." (resource/sdk.md)
+         *
+         * The host detector contributes host.name, the attributes_list
+         * contributes an empty value for the same key, and the explicit
+         * resource attribute contributes the highest-priority value; the
+         * configured attribute is the effective value.
+         */
+        $this->runOTelConfig(
+            <<<'YAML'
+            file_format: "1.2"
+
+            resource:
+              attributes:
+                - name: host.name
+                  value: resource
+                  type: string
+              attributes_list: "host.name="
+              detection/development:
+                detectors:
+                  - host:
+
+            tracer_provider:
+              processors:
+                - batch:
+                    exporter:
+                      otlp_http:
+                        endpoint: ${env:OTEL_EXPORTER_OTLP_TRACES_ENDPOINT}
+            YAML,
+            static function (): void {
+                Globals::tracerProvider()
+                    ->getTracer('test')
+                    ->spanBuilder('resource-attribute-precedence')
+                    ->startSpan()
+                    ->end();
+            },
+        );
+
+        self::assertNotEmpty($this->traces);
+
+        self::assertSame(
+            'resource',
+            $this->resourceAttribute($this->traces[0], 'host.name'),
+        );
+    }
+
+    #[Group('resource')]
+    public function testResourceAttributeMergePicksUpdatingValueEvenWhenEmpty(): void {
+        /*
+         * "If a key exists on both the old and updating resource, the value of
+         * the updating resource MUST be picked (even if the updated value is
+         * empty)." (resource/sdk.md)
+         *
+         * The host detector and the attributes_list both contribute a
+         * non-empty host.name; the explicit resource attribute — the updating
+         * resource — contributes the empty string, and that empty value is the
+         * one exported. The second run is the same document with the empty
+         * value moved to the attributes_list: the non-empty configured
+         * attribute then wins.
+         */
+        $this->runOTelConfig(
+            <<<'YAML'
+            file_format: "1.2"
+
+            resource:
+              attributes:
+                - name: host.name
+                  value: ""
+                  type: string
+              attributes_list: "host.name=host-a"
+              detection/development:
+                detectors:
+                  - host:
+
+            tracer_provider:
+              processors:
+                - batch:
+                    exporter:
+                      otlp_http:
+                        endpoint: ${env:OTEL_EXPORTER_OTLP_TRACES_ENDPOINT}
+            YAML,
+            static function (): void {
+                Globals::tracerProvider()
+                    ->getTracer('test')
+                    ->spanBuilder('resource-empty-override')
+                    ->startSpan()
+                    ->end();
+            },
+        );
+
+        self::assertNotEmpty($this->traces);
+
+        $values = $this->path(
+            $this->traces[0],
+            '$.resourceSpans[*].resource.attributes[?(@.key == "host.name")].value.stringValue',
+        );
+
+        self::assertSame([''], $values);
+
+        $this->traces = [];
+
+        $this->runOTelConfig(
+            <<<'YAML'
+            file_format: "1.2"
+
+            resource:
+              attributes:
+                - name: host.name
+                  value: resource
+                  type: string
+              attributes_list: "host.name="
+              detection/development:
+                detectors:
+                  - host:
+
+            tracer_provider:
+              processors:
+                - batch:
+                    exporter:
+                      otlp_http:
+                        endpoint: ${env:OTEL_EXPORTER_OTLP_TRACES_ENDPOINT}
+            YAML,
+            static function (): void {
+                Globals::tracerProvider()
+                    ->getTracer('test')
+                    ->spanBuilder('resource-non-empty-override')
+                    ->startSpan()
+                    ->end();
+            },
+        );
+
+        self::assertNotEmpty($this->traces);
+
+        self::assertSame(
+            'resource',
+            $this->resourceAttribute($this->traces[0], 'host.name'),
+        );
+    }
+
+    #[Group('resource')]
     public function testUnrecognizedResourceDetectorIsIgnoredWithWarning(): void {
         /*
          * Detector names are language-specific, so a portable configuration
