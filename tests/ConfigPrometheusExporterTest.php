@@ -9,11 +9,15 @@ use PHPUnit\Framework\TestCase;
 
 #[Group('spec')]
 #[Group('config-file'), Group('metrics'), Group('prometheus')]
+/*
+ * The ports below stay under the Linux ephemeral range: a fixed port inside it can
+ * already be taken by an unrelated outbound connection in the same container.
+ */
 final class ConfigPrometheusExporterTest extends TestCase {
     use OTelEndpointTrait;
 
     public function testPrometheusReaderServesMetricsOnConfiguredPort(): void {
-        $port = 39465;
+        $port = 19465;
 
         $exposition = $this->runOTelConfig(
             <<<'YAML'
@@ -62,7 +66,7 @@ final class ConfigPrometheusExporterTest extends TestCase {
         self::assertSame([], $this->metrics);
     }
     public function testPrometheusReaderInfoMetricsCanBeDisabled(): void {
-        $port = 39467;
+        $port = 19467;
 
         $exposition = $this->runOTelConfig(
             <<<'YAML'
@@ -117,7 +121,7 @@ final class ConfigPrometheusExporterTest extends TestCase {
         self::assertSame([], $this->metrics);
     }
     public function testPrometheusResourceConstantLabelsAreIncluded(): void {
-        $port = 39468;
+        $port = 19468;
 
         $exposition = $this->runOTelConfig(
             <<<'YAML'
@@ -163,7 +167,7 @@ final class ConfigPrometheusExporterTest extends TestCase {
         );
     }
     public function testPrometheusResourceConstantLabelsAreExcluded(): void {
-        $port = 39470;
+        $port = 19470;
 
         /*
          * A resource attribute listed in both included and excluded is not
@@ -219,7 +223,7 @@ final class ConfigPrometheusExporterTest extends TestCase {
         );
     }
     public function testPrometheusTranslationStrategyWithoutSuffixes(): void {
-        $port = 39469;
+        $port = 19469;
 
         $exposition = $this->runOTelConfig(
             <<<'YAML'
@@ -262,7 +266,7 @@ final class ConfigPrometheusExporterTest extends TestCase {
         self::assertStringNotContainsString('_requests_total', $exposition);
     }
     public function testPrometheusTranslationStrategyUnderscoreEscapingWithoutSuffixes(): void {
-        $port = 39474;
+        $port = 19474;
 
         $exposition = $this->runOTelConfig(
             <<<'YAML'
@@ -305,7 +309,7 @@ final class ConfigPrometheusExporterTest extends TestCase {
         self::assertStringNotContainsString('_requests_total', $exposition);
     }
     public function testPrometheusTranslationStrategyNoUtf8EscapingWithSuffixes(): void {
-        $port = 39475;
+        $port = 19475;
 
         $exposition = $this->runOTelConfig(
             <<<'YAML'
@@ -352,7 +356,7 @@ final class ConfigPrometheusExporterTest extends TestCase {
         self::assertStringContainsString('{"aé.counter_requests_total",otel_scope_name="prom-test"} 42', $exposition);
     }
     public function testPrometheusEscapingUnderscoresReplacesNonLegacyCharacters(): void {
-        $port = 39470;
+        $port = 19470;
 
         $exposition = $this->runOTelConfig(
             <<<'YAML'
@@ -394,7 +398,7 @@ final class ConfigPrometheusExporterTest extends TestCase {
         self::assertStringContainsString('a_b_x{l_bel="v",otel_scope_name="prom-test"} 1', $exposition);
     }
     public function testPrometheusEscapingDotsSchemeEscapesDotsAndUnderscores(): void {
-        $port = 39471;
+        $port = 19471;
 
         $exposition = $this->runOTelConfig(
             <<<'YAML'
@@ -435,7 +439,7 @@ final class ConfigPrometheusExporterTest extends TestCase {
         self::assertStringContainsString('a__dot_b___x{l_bel="v",otel__scope__name="prom-test"} 1', $exposition);
     }
     public function testPrometheusEscapingValuesSchemeEncodesCodePoints(): void {
-        $port = 39472;
+        $port = 19472;
 
         $exposition = $this->runOTelConfig(
             <<<'YAML'
@@ -479,7 +483,7 @@ final class ConfigPrometheusExporterTest extends TestCase {
         );
     }
     public function testPrometheusEscapingAllowUtf8PreservesValidUtf8Names(): void {
-        $port = 39473;
+        $port = 19473;
 
         $exposition = $this->runOTelConfig(
             <<<'YAML'

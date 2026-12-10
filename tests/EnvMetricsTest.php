@@ -23,7 +23,11 @@ final class EnvMetricsTest extends TestCase {
 
     #[Group('prometheus')]
     public function testPrometheusExporterServesMetricsOnConfiguredPort(): void {
-        $port = 39464;
+        /*
+         * Under the Linux ephemeral range, so an outbound connection in the same
+         * container cannot have taken it before the SDK server binds it.
+         */
+        $port = 19464;
 
         $exposition = $this->runOTel(
             static function () use ($port): void {
