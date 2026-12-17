@@ -809,13 +809,19 @@ final class ConfigMetricPipelineTest extends TestCase {
         $payload = $this->lastMetricExport();
 
         /*
+         * Auto-instrumentation can add its own instrumentation scope to
+         * the same export (the Revolt adapter, for example, ships an
+         * observable up-down counter), so every scope assertion filters
+         * to the scopes of the two meters under test instead of
+         * asserting on the complete export.
+         */
+        $testedScopes = '$.resourceMetrics[*].scopeMetrics[?(@.scope.name == "meter-a" || @.scope.name == "meter-b")]';
+
+        /*
          * Each meter maps to its own scopeMetrics entry, keeping its
          * name and version.
          */
-        $scopes = $this->path(
-            $payload,
-            '$.resourceMetrics[*].scopeMetrics[*].scope',
-        );
+        $scopes = $this->path($payload, $testedScopes . '.scope');
 
         self::assertCount(2, $scopes);
 
@@ -831,10 +837,7 @@ final class ConfigMetricPipelineTest extends TestCase {
          */
         $metricScopes = [];
 
-        foreach ($this->path(
-            $payload,
-            '$.resourceMetrics[*].scopeMetrics[*]',
-        ) as $scopeMetric) {
+        foreach ($this->path($payload, $testedScopes) as $scopeMetric) {
             foreach ($scopeMetric['metrics'] ?? [] as $metric) {
                 $metricScopes[$metric['name']] = $scopeMetric['scope']['name'];
             }

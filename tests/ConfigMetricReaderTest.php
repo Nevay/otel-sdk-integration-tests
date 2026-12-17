@@ -1549,20 +1549,22 @@ final class ConfigMetricReaderTest extends TestCase {
              */
             json_decode($payloads[0], true, 512, JSON_THROW_ON_ERROR);
 
+            /*
+             * Auto-instrumentation can add its own instrumentation scope
+             * to the export (the Revolt adapter, for example, ships an
+             * observable up-down counter), so the metric-list assertions
+             * filter to the scope of the meter under test.
+             */
+            $testedScope = '$.resourceMetrics[*].scopeMetrics[?(@.scope.name == "config-test")]';
+
             self::assertSame(
                 ['file-metrics.counter'],
-                $this->path(
-                    $payloads[0],
-                    '$.resourceMetrics[*].scopeMetrics[*].metrics[*].name',
-                ),
+                $this->path($payloads[0], $testedScope . '.metrics[*].name'),
             );
 
             self::assertSame(
                 ['5'],
-                $this->path(
-                    $payloads[0],
-                    '$.resourceMetrics[*].scopeMetrics[*].metrics[*].sum.dataPoints[*].asInt',
-                ),
+                $this->path($payloads[0], $testedScope . '.metrics[*].sum.dataPoints[*].asInt'),
             );
         } finally {
             @unlink($file);

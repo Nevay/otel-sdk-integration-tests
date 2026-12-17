@@ -712,9 +712,18 @@ final class ConfigViewsTest extends TestCase {
 
         $payload = $this->metrics[0];
 
+        /*
+         * The view selects by instrument type alone, so an
+         * auto-instrumentation observable of the same type (the Revolt
+         * adapter ships one) is renamed into a matching stream under its
+         * own scope; the renamed-metric assertion filters to the scope of
+         * the meter under test.
+         */
         self::assertCount(
             1,
-            $this->path($payload, '$.resourceMetrics[*].scopeMetrics[*].metrics[?(@.name == "obs-updown.selected")]'),
+            $this->path(
+                $payload,
+                '$.resourceMetrics[*].scopeMetrics[?(@.scope.name == "config-test")].metrics[?(@.name == "obs-updown.selected")]'),
         );
 
         self::assertEmpty(
