@@ -133,30 +133,53 @@ trait OTelEndpointTrait {
      */
     public array $requestTimes = [];
 
+    /**
+     * Request headers of every captured export request, grouped by the
+     * route that received them, in arrival order within each route.
+     *
+     * The shared requestHeaders list interleaves all routes. Auto-
+     * instrumentation can fire an export for a signal a test does not
+     * exercise - the Revolt adapter ships an observable, so the metrics
+     * export is never empty - which moves the requests a test asserts
+     * on to different indices of the shared lists; assertions on one
+     * route's requests read the per-route list instead.
+     *
+     * @var array<string, list<array<string, string>>>
+     */
+    public array $requestHeadersByRoute = [];
+
+    /**
+     * Arrival times of every captured export request, grouped by the
+     * route that received them, in arrival order within each route.
+     * See requestHeadersByRoute for why the per-route views exist.
+     *
+     * @var array<string, list<float>>
+     */
+    public array $requestTimesByRoute = [];
+
     public array $env = [];
 
     protected function setUp(): void {
         $this->requestHeaders = [];
         $this->requestTimes = [];
+        $this->requestHeadersByRoute = [];
+        $this->requestTimesByRoute = [];
 
         $server = SocketHttpServer::createForDirectAccess(new NullLogger());
 
         $router = new Router($server, new NullLogger(), new DefaultErrorHandler());
         $router->addRoute('POST', 'v1/traces', new ClosureRequestHandler(function (Request $request): Response {
-            $this->requestTimes[] = microtime(true);
-            $this->requestHeaders[] = $request->getHeaders();
+            $this->recordRequest('v1/traces', $request);
 
             return self::captureRequestBody($request, $this->traces[], ExportTraceServiceRequest::class, ExportTraceServiceResponse::class);
         }));
         $router->addRoute('POST', 'v1/metrics', new ClosureRequestHandler(function (Request $request): Response {
-            $this->requestTimes[] = microtime(true);
-            $this->requestHeaders[] = $request->getHeaders();
+            $this->recordRequest('v1/metrics', $request);
 
             return self::captureRequestBody($request, $this->metrics[], ExportMetricsServiceRequest::class, ExportMetricsServiceResponse::class);
         }));
         $router->addRoute('POST', 'v1/logs', new ClosureRequestHandler(function (Request $request): Response {
-            $this->requestTimes[] = microtime(true);
-            $this->requestHeaders[] = $request->getHeaders();
+            $this->recordRequest('v1/logs', $request);
 
             return self::captureRequestBody($request, $this->logs[], ExportLogsServiceRequest::class, ExportLogsServiceResponse::class);
         }));
@@ -170,7 +193,7 @@ trait OTelEndpointTrait {
          */
         $router->addRoute('POST', 'v1/oversized-response', new ClosureRequestHandler(function (Request $request): Response {
             $this->oversizedResponseRequests++;
-            $this->requestHeaders[] = $request->getHeaders();
+            $this->recordRequest('v1/oversized-response', $request, withTime: false);
 
             $ignored = null;
             $wireBytes = 0;
@@ -186,8 +209,7 @@ trait OTelEndpointTrait {
          */
         $router->addRoute('POST', 'v1/within-limit-response', new ClosureRequestHandler(function (Request $request): Response {
             $this->withinLimitResponseRequests++;
-            $this->requestTimes[] = microtime(true);
-            $this->requestHeaders[] = $request->getHeaders();
+            $this->recordRequest('v1/within-limit-response', $request);
 
             return self::captureRequestBody($request, $this->traces[], ExportTraceServiceRequest::class, ExportTraceServiceResponse::class, self::WITHIN_LIMIT_RESPONSE_SIZE);
         }));
@@ -197,8 +219,7 @@ trait OTelEndpointTrait {
          * without a path part sends exports to the root, not to /v1/<signal>.
          */
         $router->addRoute('POST', '/', new ClosureRequestHandler(function (Request $request): Response {
-            $this->requestTimes[] = microtime(true);
-            $this->requestHeaders[] = $request->getHeaders();
+            $this->recordRequest('/', $request);
 
             return self::captureRequestBody($request, $this->traces[], ExportTraceServiceRequest::class, ExportTraceServiceResponse::class);
         }));
@@ -224,8 +245,7 @@ trait OTelEndpointTrait {
                 return new Response(HttpStatus::SERVICE_UNAVAILABLE);
             }
 
-            $this->requestTimes[] = microtime(true);
-            $this->requestHeaders[] = $request->getHeaders();
+            $this->recordRequest('v1/flaky', $request);
 
             return self::captureRequestBody($request, $this->traces[], ExportTraceServiceRequest::class, ExportTraceServiceResponse::class);
         }));
@@ -236,13 +256,17 @@ trait OTelEndpointTrait {
          */
         $router->addRoute('POST', 'v1/throttle', new ClosureRequestHandler(function (Request $request): Response {
             $this->throttleRequests++;
-            $this->requestTimes[] = microtime(true);
+            /*
+             * The first, throttled attempt contributes only its arrival
+             * time; a delivered retry records its headers as well, so
+             * the route's times span every attempt, headers only the
+             * delivered ones.
+             */
+            $this->recordRequest('v1/throttle', $request, withHeaders: $this->throttleRequests > 1);
 
             if ($this->throttleRequests === 1) {
                 return new Response(HttpStatus::TOO_MANY_REQUESTS, ['retry-after' => '6']);
             }
-
-            $this->requestHeaders[] = $request->getHeaders();
 
             return self::captureRequestBody($request, $this->traces[], ExportTraceServiceRequest::class, ExportTraceServiceResponse::class);
         }));
@@ -276,6 +300,29 @@ trait OTelEndpointTrait {
         $this->env['OTEL_EXPORTER_OTLP_TRACES_ENDPOINT']  = $address . '/v1/traces';
         $this->env['OTEL_EXPORTER_OTLP_METRICS_ENDPOINT'] = $address . '/v1/metrics';
         $this->env['OTEL_EXPORTER_OTLP_LOGS_ENDPOINT']    = $address . '/v1/logs';
+    }
+
+    /**
+     * Records one captured request on the shared requestTimes and
+     * requestHeaders lists and on the per-route views of them, so the
+     * shared lists keep their historical meaning while assertions about
+     * one route's requests have a view of their own.
+     *
+     * @param string $route Route path as registered on the router, without the leading slash.
+     * @param bool $withTime Whether the request's arrival time is recorded.
+     * @param bool $withHeaders Whether the request's headers are recorded.
+     */
+    protected function recordRequest(string $route, Request $request, bool $withTime = true, bool $withHeaders = true): void {
+        if ($withTime) {
+            $this->requestTimes[] = $time = microtime(true);
+            $this->requestTimesByRoute[$route][] = $time;
+        }
+
+        if ($withHeaders) {
+            $headers = $request->getHeaders();
+            $this->requestHeaders[] = $headers;
+            $this->requestHeadersByRoute[$route][] = $headers;
+        }
     }
 
     /**

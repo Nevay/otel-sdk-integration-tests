@@ -489,7 +489,13 @@ final class OtlpExporterTest extends TestCase {
 
         self::assertNotEmpty($this->logs);
 
-        $headers = array_change_key_case($this->requestHeaders[0]);
+        /*
+         * The auto-instrumentation metrics export (the Revolt adapter
+         * ships an observable, so the metrics export is never empty)
+         * lands in the shared request list before the logs export; the
+         * assertion reads the logs route's own capture.
+         */
+        $headers = array_change_key_case($this->requestHeadersByRoute['v1/logs'][0]);
 
         self::assertSame(['l1'], $headers['specific']);
     }
@@ -604,7 +610,13 @@ final class OtlpExporterTest extends TestCase {
 
         self::assertNotEmpty($this->logs);
 
-        $headers = array_change_key_case($this->requestHeaders[0]);
+        /*
+         * The auto-instrumentation metrics export arrives uncompressed in
+         * the shared request list before the logs export; the assertion
+         * reads the logs route's own capture, where the per-signal gzip
+         * header lives.
+         */
+        $headers = array_change_key_case($this->requestHeadersByRoute['v1/logs'][0]);
 
         self::assertSame(['gzip'], $headers['content-encoding']);
     }
@@ -892,9 +904,16 @@ final class OtlpExporterTest extends TestCase {
          * retry happens well after the maximum backoff delay (five seconds).
          */
         self::assertSame(2, $this->throttleRequests);
+        /*
+         * The shared requestTimes list also carries the auto-
+         * instrumentation metrics export (the Revolt adapter ships an
+         * observable), which arrives between the two attempts and would
+         * measure the wrong delay; the throttle route's own arrival
+         * times are the attempts under test.
+         */
         self::assertGreaterThanOrEqual(
             5.5,
-            $this->requestTimes[1] - $this->requestTimes[0],
+            $this->requestTimesByRoute['v1/throttle'][1] - $this->requestTimesByRoute['v1/throttle'][0],
         );
 
         /*
